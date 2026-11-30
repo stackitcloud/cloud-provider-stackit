@@ -715,6 +715,35 @@ var _ = Describe("ControllerServer test", Ordered, func() {
 			Expect(status.Code(err)).To(Equal(codes.ResourceExhausted))
 			Expect(status.Convert(err).Message()).To(ContainSubstring("Node can't accept any more volumes"))
 		})
+
+		It("should successfully attach volume to node when volume status is ERROR_KMS-ENCRYPTION-PARAMS", func() {
+			req := &csi.ControllerPublishVolumeRequest{
+				VolumeId:         "fake",
+				NodeId:           "fake",
+				VolumeCapability: stdVolCap,
+			}
+			iaasClient.EXPECT().GetVolume(gomock.Any(), req.VolumeId).Return(&iaas.Volume{Status: new(stackitclient.VolumeRetryAbleStatus)}, nil)
+			iaasClient.EXPECT().GetServer(gomock.Any(), "fake").Return(&iaas.Server{}, nil)
+			iaasClient.EXPECT().AttachVolume(gomock.Any(), req.NodeId, req.VolumeId, gomock.Any()).Return(req.VolumeId, nil)
+			iaasClient.EXPECT().WaitDiskAttached(gomock.Any(), req.NodeId, req.VolumeId).Return(nil)
+			_, err := fakeCs.ControllerPublishVolume(context.Background(), req)
+			Expect(err).To(Not(HaveOccurred()))
+		})
+
+		It("should fail to attach volume when volume status is not in ready or retryable state", func() {
+			req := &csi.ControllerPublishVolumeRequest{
+				VolumeId:         "fake",
+				NodeId:           "fake",
+				VolumeCapability: stdVolCap,
+			}
+			iaasClient.EXPECT().GetVolume(gomock.Any(), req.VolumeId).Return(&iaas.Volume{Status: new("ERROR")}, nil)
+			iaasClient.EXPECT().GetServer(gomock.Any(), req.NodeId).Return(&iaas.Server{}, nil)
+
+			_, err := fakeCs.ControllerPublishVolume(context.Background(), req)
+			Expect(err).To(HaveOccurred())
+			Expect(status.Code(err)).To(Equal(codes.Internal))
+			Expect(status.Convert(err).Message()).To(ContainSubstring("is not in an READY state"))
+		})
 	})
 	Describe("ControllerUnpublishVolume", func() {
 		It("should successfully detach volume from node", func() {
