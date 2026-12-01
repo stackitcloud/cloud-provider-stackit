@@ -59,16 +59,17 @@ type IaaSClient interface {
 }
 
 const (
-	VolumeAvailableStatus = "AVAILABLE"
-	VolumeAttachedStatus  = "ATTACHED"
-	VolumeErrorStatus     = "ERROR"
-	diskAttachInitDelay   = 1 * time.Second
-	diskAttachFactor      = 1.2
-	diskAttachSteps       = 15
-	diskDetachInitDelay   = 1 * time.Second
-	diskDetachFactor      = 1.2
-	diskDetachSteps       = 13
-	VolumeDescription     = "Created by STACKIT CSI driver"
+	VolumeAvailableStatus         = "AVAILABLE"
+	VolumeAttachedStatus          = "ATTACHED"
+	VolumeErrorStatus             = "ERROR"
+	VolumeRetryableKMSErrorStatus = "ERROR_KMS-ENCRYPTION-PARAMS"
+	diskAttachInitDelay           = 1 * time.Second
+	diskAttachFactor              = 1.2
+	diskAttachSteps               = 15
+	diskDetachInitDelay           = 1 * time.Second
+	diskDetachFactor              = 1.2
+	diskDetachSteps               = 13
+	VolumeDescription             = "Created by STACKIT CSI driver"
 )
 
 const (
@@ -98,7 +99,18 @@ const (
 	BackupSource   VolumeSourceTypes = "backup"
 )
 
-var volumeErrorStates = [...]string{"ERROR", "ERROR_BACKING-UP", "ERROR_DELETING", "ERROR_RESIZING", "ERROR_RESTORING-BACKUP", "ERROR_KMS-ENCRYPTION-PARAMS"}
+var (
+	volumeErrorStates          = []string{"ERROR", "ERROR_BACKING-UP", "ERROR_DELETING", "ERROR_RESIZING", "ERROR_RESTORING-BACKUP"}
+	volumeRetryAbleErrorStates = []string{VolumeRetryableKMSErrorStatus}
+)
+
+func IsVolumeInError(status string) bool {
+	return slices.Contains(volumeErrorStates, status) || slices.Contains(volumeRetryAbleErrorStates, status)
+}
+
+func IsVolumeRetryAble(status string) bool {
+	return slices.Contains(volumeRetryAbleErrorStates, status)
+}
 
 var volumeResizedStatuses = []string{VolumeAvailableStatus, VolumeAttachedStatus}
 
@@ -464,8 +476,8 @@ func (i *iaasClient) ListVolumes(ctx context.Context, _ int, _ string) ([]iaas.V
 }
 
 func (i *iaasClient) ExpandVolume(ctx context.Context, volumeID, volumeStatus string, payload iaas.ResizeVolumePayload) error {
-	switch volumeStatus {
-	case VolumeAttachedStatus, VolumeAvailableStatus:
+	switch {
+	case volumeStatus == VolumeAttachedStatus, volumeStatus == VolumeAvailableStatus, IsVolumeRetryAble(volumeStatus):
 		_, err := execute(ctx, func(ctx context.Context) (any, error) {
 			return nil, i.Client.
 				ResizeVolume(ctx, i.projectID, i.region, volumeID).
@@ -516,7 +528,7 @@ func (i *iaasClient) waitVolume(ctx context.Context, volumeID string, backoff wa
 		if done(volume) {
 			return true, nil
 		}
-		if slices.Contains(volumeErrorStates[:], volume.GetStatus()) {
+		if IsVolumeInError(volume.GetStatus()) {
 			return false, fmt.Errorf("volume is in Error State : %s", volume.GetStatus())
 		}
 		return false, nil
@@ -576,20 +588,20 @@ func (i *iaasClient) DetachVolume(ctx context.Context, serverID, volumeID string
 		return err
 	}
 
-	if *volume.Status == VolumeAvailableStatus {
-		klog.V(2).Infof("Volume: %s has been detached from compute: %s ", *volume.Id, serverID)
+	if volume.GetStatus() == VolumeAvailableStatus {
+		klog.V(2).Infof("Volume: %s has been detached from compute: %s ", volume.GetId(), serverID)
 		return nil
 	}
 
-	if *volume.Status != VolumeAttachedStatus {
-		return fmt.Errorf("can not detach volume %s, its status is %s", *volume.Name, *volume.Status)
+	if volume.GetStatus() != VolumeAttachedStatus && !IsVolumeRetryAble(volume.GetStatus()) {
+		return fmt.Errorf("can not detach volume %s, its status is %s", volume.GetName(), volume.GetStatus())
 	}
 
-	if volume.ServerId != nil && *volume.ServerId == serverID {
+	if volServerID, ok := volume.GetServerIdOk(); ok && *volServerID == serverID {
 		_, err := execute(ctx, func(ctx context.Context) (any, error) {
 			err := i.Client.RemoveVolumeFromServer(ctx, i.projectID, i.region, serverID, volumeID).Execute()
 			if err != nil {
-				return nil, fmt.Errorf("failed to detach volume %s from compute %s : %w", *volume.Name, serverID, err)
+				return nil, fmt.Errorf("failed to detach volume %s from compute %s : %w", volume.GetName(), serverID, err)
 			}
 			return nil, nil
 		})
@@ -597,7 +609,7 @@ func (i *iaasClient) DetachVolume(ctx context.Context, serverID, volumeID string
 			return err
 		}
 
-		klog.V(2).Infof("Successfully detached volume: %s from compute: %s", *volume.Id, serverID)
+		klog.V(2).Infof("Successfully detached volume: %s from compute: %s", volume.GetId(), serverID)
 	}
 
 	return nil
