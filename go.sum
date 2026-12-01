@@ -204,8 +204,8 @@ github.com/stackitcloud/stackit-sdk-go/services/loadbalancer v1.17.0 h1:yVjO+lEu
 github.com/stackitcloud/stackit-sdk-go/services/loadbalancer v1.17.0/go.mod h1:tVD3LmpowgML5U3imG9DdGAjhLmccibO92Ta7DPNfc0=
 github.com/stackitcloud/stackit-sdk-go/services/resourcemanager v0.28.1 h1:O3/L7L1Xw135WNgGMEhiqYvSNCduha6j6RLgT7E6rtI=
 github.com/stackitcloud/stackit-sdk-go/services/resourcemanager v0.28.1/go.mod h1:dbjAC3GR1ZZdBrBtNTxk8lCOkjaurZ2EOJ4bWsPlcpw=
-github.com/stackitcloud/stackit-sdk-go/services/serviceaccount v0.22.0 h1:rq1vDC6IXwRCDQI/XodL2KROn5YZxDoEBwKckVSVquY=
-github.com/stackitcloud/stackit-sdk-go/services/serviceaccount v0.22.0/go.mod h1:f5RySI1PHkYlv2JWIfbTOBARwf/JR+iAs/qeoGiXAvU=
+github.com/stackitcloud/stackit-sdk-go/services/serviceaccount v0.22.1 h1:sSkvAknm7Ao40FTCRAiDjEOmtduL8CAL29XuQeMvDO0=
+github.com/stackitcloud/stackit-sdk-go/services/serviceaccount v0.22.1/go.mod h1:UBbyFhNNBgzhSGcVzBstqjjZDkYazWTbavqA2NSasrk=
 github.com/stackitcloud/stackit-sdk-go/services/serviceenablement v1.8.1 h1:QjqYho0BweTpsm/zsJZgdLNpkFp2jUPDkLj3f2myS40=
 github.com/stackitcloud/stackit-sdk-go/services/serviceenablement v1.8.1/go.mod h1:rfRHhOiJB3ZgfM+CqQpCCgBPBIjdIRRHsZTtZjARiYk=
 github.com/stackitcloud/stackit-sdk-go/services/ske v1.23.0 h1:Jqwtn80Wy3ee+jJGoRiALkKuob/LidC7n3TBL2Ge6gQ=
