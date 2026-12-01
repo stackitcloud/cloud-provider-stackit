@@ -554,7 +554,7 @@ var _ = Describe("Volume", func() {
 			Expect(id).To(Equal(volumeID))
 		})
 
-		It("DetachVolume fails if status is not Available", func() {
+		It("DetachVolume fails if status is not Available or RetryAble", func() {
 			mockIaaSClient.EXPECT().GetVolume(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(iaas.ApiGetVolumeRequest{ApiService: mockIaaSClient})
 			mockIaaSClient.EXPECT().GetVolumeExecute(gomock.Any()).Return(&iaas.Volume{Name: new("volume-1"), Id: new(volumeID), Status: new("CREATING")}, nil)
@@ -562,6 +562,37 @@ var _ = Describe("Volume", func() {
 			err := client.DetachVolume(context.Background(), serverID, volumeID)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("its status is CREATING"))
+		})
+
+		It("DetachVolume succeeds if status is VolumeRetryAbleStatus with matching ServerId", func() {
+			mockIaaSClient.EXPECT().GetVolume(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return(iaas.ApiGetVolumeRequest{ApiService: mockIaaSClient})
+			mockIaaSClient.EXPECT().GetVolumeExecute(gomock.Any()).Return(&iaas.Volume{
+				Name:     new("volume-1"),
+				Id:       new(volumeID),
+				Status:   new(VolumeRetryAbleStatus),
+				ServerId: new(serverID),
+			}, nil)
+
+			mockIaaSClient.EXPECT().RemoveVolumeFromServer(gomock.Any(), gomock.Any(), gomock.Any(), serverID, volumeID).
+				Return(iaas.ApiRemoveVolumeFromServerRequest{ApiService: mockIaaSClient})
+			mockIaaSClient.EXPECT().RemoveVolumeFromServerExecute(gomock.Any()).Return(nil)
+
+			err := client.DetachVolume(context.Background(), serverID, volumeID)
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("DetachVolume succeeds if status is VolumeRetryAbleStatus without matching ServerId", func() {
+			mockIaaSClient.EXPECT().GetVolume(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return(iaas.ApiGetVolumeRequest{ApiService: mockIaaSClient})
+			mockIaaSClient.EXPECT().GetVolumeExecute(gomock.Any()).Return(&iaas.Volume{
+				Name:   new("volume-1"),
+				Id:     new(volumeID),
+				Status: new(VolumeRetryAbleStatus),
+			}, nil)
+
+			err := client.DetachVolume(context.Background(), serverID, volumeID)
+			Expect(err).ToNot(HaveOccurred())
 		})
 	})
 

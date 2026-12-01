@@ -99,7 +99,18 @@ const (
 	BackupSource   VolumeSourceTypes = "backup"
 )
 
-var volumeErrorStates = [...]string{"ERROR", "ERROR_BACKING-UP", "ERROR_DELETING", "ERROR_RESIZING", "ERROR_RESTORING-BACKUP", VolumeRetryAbleStatus}
+var (
+	volumeErrorStates          = []string{"ERROR", "ERROR_BACKING-UP", "ERROR_DELETING", "ERROR_RESIZING", "ERROR_RESTORING-BACKUP"}
+	volumeRetryAbleErrorStates = []string{VolumeRetryAbleStatus}
+)
+
+func IsVolumeInError(status string) bool {
+	return slices.Contains(volumeErrorStates, status)
+}
+
+func IsVolumeRetryAble(status string) bool {
+	return slices.Contains(volumeRetryAbleErrorStates, status)
+}
 
 var volumeResizedStatuses = []string{VolumeAvailableStatus, VolumeAttachedStatus}
 
@@ -466,7 +477,7 @@ func (i *iaasClient) ListVolumes(ctx context.Context, _ int, _ string) ([]iaas.V
 
 func (i *iaasClient) ExpandVolume(ctx context.Context, volumeID, volumeStatus string, payload iaas.ResizeVolumePayload) error {
 	switch volumeStatus {
-	case VolumeAttachedStatus, VolumeAvailableStatus:
+	case VolumeAttachedStatus, VolumeAvailableStatus, VolumeRetryAbleStatus:
 		_, err := execute(ctx, func(ctx context.Context) (any, error) {
 			return nil, i.Client.
 				ResizeVolume(ctx, i.projectID, i.region, volumeID).
@@ -517,7 +528,7 @@ func (i *iaasClient) waitVolume(ctx context.Context, volumeID string, backoff wa
 		if done(volume) {
 			return true, nil
 		}
-		if slices.Contains(volumeErrorStates[:], volume.GetStatus()) {
+		if IsVolumeInError(volume.GetStatus()) || IsVolumeRetryAble(volume.GetStatus()) {
 			return false, fmt.Errorf("volume is in Error State : %s", volume.GetStatus())
 		}
 		return false, nil
@@ -582,8 +593,8 @@ func (i *iaasClient) DetachVolume(ctx context.Context, serverID, volumeID string
 		return nil
 	}
 
-	if volume.GetStatus() != VolumeAttachedStatus && volume.GetStatus() != VolumeRetryAbleStatus {
-		return fmt.Errorf("can not detach volume %s, its status is %s", *volume.Name, *volume.Status)
+	if volume.GetStatus() != VolumeAttachedStatus && !IsVolumeRetryAble(volume.GetStatus()) {
+		return fmt.Errorf("can not detach volume %s, its status is %s", volume.GetName(), volume.GetStatus())
 	}
 
 	if volServerID, ok := volume.GetServerIdOk(); ok && *volServerID == serverID {
