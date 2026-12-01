@@ -101,7 +101,7 @@ const (
 
 var (
 	volumeErrorStates          = []string{"ERROR", "ERROR_BACKING-UP", "ERROR_DELETING", "ERROR_RESIZING", "ERROR_RESTORING-BACKUP"}
-	volumeRetryAbleErrorStates = []string{"ERROR_KMS-ENCRYPTION-PARAMS"}
+	volumeRetryAbleErrorStates = []string{VolumeRetryableKMSErrorStatus}
 )
 
 func IsVolumeInError(status string) bool {
@@ -476,8 +476,8 @@ func (i *iaasClient) ListVolumes(ctx context.Context, _ int, _ string) ([]iaas.V
 }
 
 func (i *iaasClient) ExpandVolume(ctx context.Context, volumeID, volumeStatus string, payload iaas.ResizeVolumePayload) error {
-	switch volumeStatus {
-	case VolumeAttachedStatus, VolumeAvailableStatus, VolumeRetryableKMSErrorStatus:
+	switch {
+	case volumeStatus == VolumeAttachedStatus, volumeStatus == VolumeAvailableStatus, IsVolumeRetryAble(volumeStatus):
 		_, err := execute(ctx, func(ctx context.Context) (any, error) {
 			return nil, i.Client.
 				ResizeVolume(ctx, i.projectID, i.region, volumeID).
