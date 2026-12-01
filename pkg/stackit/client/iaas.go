@@ -59,17 +59,17 @@ type IaaSClient interface {
 }
 
 const (
-	VolumeAvailableStatus = "AVAILABLE"
-	VolumeAttachedStatus  = "ATTACHED"
-	VolumeRetryAbleStatus = "ERROR_KMS-ENCRYPTION-PARAMS"
-	VolumeErrorStatus     = "ERROR"
-	diskAttachInitDelay   = 1 * time.Second
-	diskAttachFactor      = 1.2
-	diskAttachSteps       = 15
-	diskDetachInitDelay   = 1 * time.Second
-	diskDetachFactor      = 1.2
-	diskDetachSteps       = 13
-	VolumeDescription     = "Created by STACKIT CSI driver"
+	VolumeAvailableStatus         = "AVAILABLE"
+	VolumeAttachedStatus          = "ATTACHED"
+	VolumeErrorStatus             = "ERROR"
+	VolumeRetryableKMSErrorStatus = "ERROR_KMS-ENCRYPTION-PARAMS"
+	diskAttachInitDelay           = 1 * time.Second
+	diskAttachFactor              = 1.2
+	diskAttachSteps               = 15
+	diskDetachInitDelay           = 1 * time.Second
+	diskDetachFactor              = 1.2
+	diskDetachSteps               = 13
+	VolumeDescription             = "Created by STACKIT CSI driver"
 )
 
 const (
@@ -101,7 +101,7 @@ const (
 
 var (
 	volumeErrorStates          = []string{"ERROR", "ERROR_BACKING-UP", "ERROR_DELETING", "ERROR_RESIZING", "ERROR_RESTORING-BACKUP"}
-	volumeRetryAbleErrorStates = []string{VolumeRetryAbleStatus}
+	volumeRetryAbleErrorStates = []string{"ERROR_KMS-ENCRYPTION-PARAMS"}
 )
 
 func IsVolumeInError(status string) bool {
@@ -477,7 +477,7 @@ func (i *iaasClient) ListVolumes(ctx context.Context, _ int, _ string) ([]iaas.V
 
 func (i *iaasClient) ExpandVolume(ctx context.Context, volumeID, volumeStatus string, payload iaas.ResizeVolumePayload) error {
 	switch volumeStatus {
-	case VolumeAttachedStatus, VolumeAvailableStatus, VolumeRetryAbleStatus:
+	case VolumeAttachedStatus, VolumeAvailableStatus, VolumeRetryableKMSErrorStatus:
 		_, err := execute(ctx, func(ctx context.Context) (any, error) {
 			return nil, i.Client.
 				ResizeVolume(ctx, i.projectID, i.region, volumeID).
