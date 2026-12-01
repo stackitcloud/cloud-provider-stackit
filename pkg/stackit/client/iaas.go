@@ -105,7 +105,7 @@ var (
 )
 
 func IsVolumeInError(status string) bool {
-	return slices.Contains(volumeErrorStates, status)
+	return slices.Contains(volumeErrorStates, status) || slices.Contains(volumeRetryAbleErrorStates, status)
 }
 
 func IsVolumeRetryAble(status string) bool {
@@ -528,7 +528,7 @@ func (i *iaasClient) waitVolume(ctx context.Context, volumeID string, backoff wa
 		if done(volume) {
 			return true, nil
 		}
-		if IsVolumeInError(volume.GetStatus()) || IsVolumeRetryAble(volume.GetStatus()) {
+		if IsVolumeInError(volume.GetStatus()) {
 			return false, fmt.Errorf("volume is in Error State : %s", volume.GetStatus())
 		}
 		return false, nil
