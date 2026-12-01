@@ -54,9 +54,6 @@ if git_tag="$(git describe --tags --exact-match 2>/dev/null)"; then
   fi
 fi
 
-if [[ ${IS_DEV} == "true" ]]; then
-  REPO=${REPO}-dev
-fi
 BASE_IMAGE=${REGISTRY}/${REPO}-base
 IFS=' ' read -r -a platforms <<< "${PLATFORMS}"
 if [[ -f cmd/$IMAGE/apko-base-image.yaml ]]; then
