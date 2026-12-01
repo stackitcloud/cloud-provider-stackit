@@ -9,6 +9,9 @@ REGISTRY ?= ghcr.io
 REPO ?= stackitcloud/cloud-provider-stackit
 PLATFORMS ?= amd64 arm64
 IS_DEV ?= true
+ifeq ($(IS_DEV),true)
+REPO := $(REPO)/dev
+endif
 LDFLAGS ?= -s -w
 
 E2E_RUN_ID ?= $(or $(PROW_JOB_ID),local-test-e2e)
@@ -153,7 +156,7 @@ verify-image-stackit-csi-plugin: LOCAL = true
 verify-image-stackit-csi-plugin: APKO_EXTRA_PACKAGES = busybox
 verify-image-stackit-csi-plugin: image-stackit-csi-plugin
 	@echo "verifying binaries in image"
-	@docker run -v ./tools/csi-deps-check.sh:/tools/csi-deps-check.sh --entrypoint=/tools/csi-deps-check.sh $(REGISTRY)/$(REPO)/stackit-csi-plugin-dev:$(VERSION)
+	@docker run -v ./tools/csi-deps-check.sh:/tools/csi-deps-check.sh --entrypoint=/tools/csi-deps-check.sh $(REGISTRY)/$(REPO)/stackit-csi-plugin:$(VERSION)
 
 KUBETEST2_STACKIT := $(TOOLS_BIN_DIR)/kubetest2-stackit
 $(KUBETEST2_STACKIT): go.mod go.sum $(shell find ./test ./pkg -name '*.go' 2>/dev/null)
