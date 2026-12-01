@@ -607,6 +607,16 @@ var _ = Describe("Volume", func() {
 			Expect(err).ToNot(HaveOccurred())
 		})
 
+		It("successfully resizes a volume in retryable error state", func() {
+			mockIaaSClient.EXPECT().
+				ResizeVolume(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return(iaas.ApiResizeVolumeRequest{ApiService: mockIaaSClient})
+			mockIaaSClient.EXPECT().ResizeVolumeExecute(gomock.Any()).Return(nil)
+
+			err := client.ExpandVolume(context.Background(), volumeID, VolumeRetryableKMSErrorStatus, iaas.ResizeVolumePayload{})
+			Expect(err).ToNot(HaveOccurred())
+		})
+
 		It("errors when volume is in a bad state for resize", func() {
 			err := client.ExpandVolume(context.Background(), volumeID, "ERROR", iaas.ResizeVolumePayload{})
 			Expect(err).To(HaveOccurred())
