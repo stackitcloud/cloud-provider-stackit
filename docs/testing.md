@@ -151,7 +151,7 @@ Use **`E2E_DEPLOY_CSI_IMAGE`** to override the CSI driver image.
 
 # This will create a cluster and deploy your custom-built CSI image
 
-E2E_DEPLOY_CSI_IMAGE="ghcr.io/stackitcloud/cloud-provider-stackit/stackit-csi-plugin:v1.31.6-4-gf2d85f1" \
+E2E_DEPLOY_CSI_IMAGE="ghcr.io/stackitcloud/cloud-provider-stackit/dev/stackit-csi-plugin:<tag>" \
 ./test/e2e/e2e-test-script.sh create \
  --project-id <STACKIT_PROJECT_ID> \
  --kubernetes-version <K8S_VERSION>
@@ -165,7 +165,7 @@ Use **`E2E_DEPLOY_CCM_IMAGE`** to override the Cloud Controller Manager image.
 
 # This will create a cluster and deploy your custom-built CCM image
 
-E2E_DEPLOY_CCM_IMAGE="ghcr.io/stackitcloud/cloud-provider-stackit/cloud-controller-manager:v1.31.6-4-gf2d85f1" \
+E2E_DEPLOY_CCM_IMAGE="ghcr.io/stackitcloud/cloud-provider-stackit/dev/cloud-controller-manager:<tag>" \
 ./test/e2e/e2e-test-script.sh create \
  --project-id <STACKIT_PROJECT_ID> \
  --kubernetes-version <K8S_VERSION>
