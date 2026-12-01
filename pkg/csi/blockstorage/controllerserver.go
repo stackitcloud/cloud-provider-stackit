@@ -403,7 +403,7 @@ func (cs *controllerServer) ControllerPublishVolume(ctx context.Context, req *cs
 		return &csi.ControllerPublishVolumeResponse{}, nil
 	}
 
-	if vol.GetStatus() != stackitclient.VolumeAvailableStatus && vol.GetStatus() != stackitclient.VolumeRetryAbleStatus {
+	if vol.GetStatus() != stackitclient.VolumeAvailableStatus && !stackitclient.IsVolumeRetryAble(vol.GetStatus()) {
 		return nil, status.Errorf(codes.Internal, "[ControllerPublishVolume] Volume %s is not in an READY state. Got:%s Want:%s", volumeID, vol.GetStatus(), stackitclient.VolumeAvailableStatus)
 	}
 
