@@ -564,13 +564,13 @@ var _ = Describe("Volume", func() {
 			Expect(err.Error()).To(ContainSubstring("its status is CREATING"))
 		})
 
-		It("DetachVolume succeeds if status is VolumeRetryAbleStatus with matching ServerId", func() {
+		It("DetachVolume succeeds if status is in volumeRetryAbleErrorStates with matching ServerId", func() {
 			mockIaaSClient.EXPECT().GetVolume(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(iaas.ApiGetVolumeRequest{ApiService: mockIaaSClient})
 			mockIaaSClient.EXPECT().GetVolumeExecute(gomock.Any()).Return(&iaas.Volume{
 				Name:     new("volume-1"),
 				Id:       new(volumeID),
-				Status:   new(VolumeRetryAbleStatus),
+				Status:   new(VolumeRetryableKMSErrorStatus),
 				ServerId: new(serverID),
 			}, nil)
 
@@ -582,13 +582,13 @@ var _ = Describe("Volume", func() {
 			Expect(err).ToNot(HaveOccurred())
 		})
 
-		It("DetachVolume succeeds if status is VolumeRetryAbleStatus without matching ServerId", func() {
+		It("DetachVolume succeeds if status is in volumeRetryAbleErrorStates without matching ServerId", func() {
 			mockIaaSClient.EXPECT().GetVolume(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(iaas.ApiGetVolumeRequest{ApiService: mockIaaSClient})
 			mockIaaSClient.EXPECT().GetVolumeExecute(gomock.Any()).Return(&iaas.Volume{
 				Name:   new("volume-1"),
 				Id:     new(volumeID),
-				Status: new(VolumeRetryAbleStatus),
+				Status: new(VolumeRetryableKMSErrorStatus),
 			}, nil)
 
 			err := client.DetachVolume(context.Background(), serverID, volumeID)
