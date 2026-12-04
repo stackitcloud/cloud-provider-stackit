@@ -310,7 +310,7 @@ func (cs *controllerServer) deleteVolumeInError(ctx context.Context, vol *iaas.V
 	klog.Infof("Successfully deleted erroneous volume %s", vol.GetId())
 }
 
-func setVolumeEncryptionParameters(opts *iaas.CreateVolumePayload, volParams *stackitParameterConfig) error {
+func setVolumeEncryptionParameters(opts *iaas.CreateVolumePayload, volParams stackitParameterConfig) error {
 	err := validateEncryptionConfig(volParams)
 	if err != nil {
 		return err
@@ -1090,13 +1090,13 @@ func determineSourceIDForSourceType(srcType stackitclient.VolumeSourceTypes, sou
 	}
 }
 
-func createParameterConfig(parameters map[string]string) (*stackitParameterConfig, error) {
+func createParameterConfig(parameters map[string]string) (stackitParameterConfig, error) {
 	var config stackitParameterConfig
 	err := mapstructure.Decode(parameters, &config)
 	if err != nil {
-		return nil, err
+		return config, err
 	}
-	return &config, nil
+	return config, nil
 }
 
 func createVolumeEntries(vlist []iaas.Volume) []*csi.ListVolumesResponse_Entry {
@@ -1119,7 +1119,7 @@ func createVolumeEntries(vlist []iaas.Volume) []*csi.ListVolumesResponse_Entry {
 }
 
 // validateEncryptionConfig validates that the required parameters are set
-func validateEncryptionConfig(volParams *stackitParameterConfig) error {
+func validateEncryptionConfig(volParams stackitParameterConfig) error {
 	if volParams.PerformanceClass == nil {
 		return errors.New("parameter type must be set for encrypted volumes")
 	}
