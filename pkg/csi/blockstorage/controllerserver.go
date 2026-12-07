@@ -57,7 +57,7 @@ type stackitParameterConfig struct {
 	KMSProjectID *string `mapstructure:"kmsProjectID,omitempty"`
 }
 
-func (c stackitParameterConfig) ParseEncrypted() (bool, error) {
+func (c stackitParameterConfig) parseEncrypted() (bool, error) {
 	if c.Encrypted == nil {
 		return false, nil
 	}
@@ -302,7 +302,7 @@ func buildCreateVolumePayload(volName string, volSizeGB int64, volAvailability s
 	// A volume created from a content source (backup, snapshot or volume) inherits its
 	// encryption from that source; IaaS sets it. We MUST never send EncryptionParameters
 	// for such a restore. Only a fresh volume (i.e. without a source source) takes encryption parameters.
-	encrypted, err := volParams.ParseEncrypted()
+	encrypted, err := volParams.parseEncrypted()
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, "parameter encrypted must be of type boolean")
 	}
@@ -312,7 +312,7 @@ func buildCreateVolumePayload(volName string, volSizeGB int64, volAvailability s
 
 	if encrypted {
 		if source == nil {
-			klog.V(1).Infof("CreateVolume: setting up encryption parameters, encrypted: %v", volParams.Encrypted)
+			klog.V(1).Infof("CreateVolume: setting up encryption parameters, encrypted: %t", encrypted)
 			if err := setVolumeEncryptionParameters(opts, volParams); err != nil {
 				return nil, status.Errorf(codes.InvalidArgument, "Failed to set volume encryption parameters: %v", err)
 			}
