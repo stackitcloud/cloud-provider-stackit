@@ -71,7 +71,6 @@ func (cs *controllerServer) validateVolumeCapabilities(req []*csi.VolumeCapabili
 	return nil
 }
 
-//nolint:gocyclo,funlen // This function is complex and should be broken down further, but it's ok for now.
 func (cs *controllerServer) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest) (*csi.CreateVolumeResponse, error) {
 	klog.V(4).Infof("CreateVolume: called with args %+v", protosanitizer.StripSecrets(req))
 
@@ -163,43 +162,9 @@ func (cs *controllerServer) CreateVolume(ctx context.Context, req *csi.CreateVol
 		return nil, err
 	}
 
-	opts := &iaas.CreateVolumePayload{
-		Name:             new(volName),
-		PerformanceClass: volParams.PerformanceClass,
-		Size:             new(volSizeGB),
-		AvailabilityZone: volAvailability,
-		//TODO: IaaS API does not allow dots or slashes. Additionally we would like to actually use metadata/annotations
-		//Labels:           new(util.ConvertMapStringToInterface(properties)),
-	}
-
-	// Only set CreateVolumePayload.Source when actually creating volume from source/snapshot/backup
-	if source != nil {
-		if source.Type == string(stackitclient.SnapshotSource) || source.Type == string(stackitclient.VolumeSource) {
-			// Changing the performance class while restoring from Snapshot or Volume is not supported
-			opts.PerformanceClass = nil
-		}
-		klog.V(4).Infof("Creating volume from %s source", source.Type)
-		opts.Source = source
-	}
-
-	// A volume created from a content source (backup, snapshot or volume) inherits its
-	// encryption from that source; IaaS sets it. We MUST never send EncryptionParameters
-	// for such a restore. Only a fresh volume (i.e. without a source source) takes encryption parameters.
-	if volParams.Encrypted != nil {
-		if source == nil {
-			klog.V(1).Infof("CreateVolume: setting up encryption parameters, encrypted: %v", volParams.Encrypted)
-			encrypted, err := strconv.ParseBool(*volParams.Encrypted)
-			if err != nil {
-				return nil, status.Error(codes.InvalidArgument, "parameter encrypted must be of type boolean")
-			}
-			if encrypted {
-				if err := setVolumeEncryptionParameters(opts, volParams); err != nil {
-					return nil, status.Errorf(codes.InvalidArgument, "Failed to set volume encryption parameters: %v", err)
-				}
-			}
-		} else {
-			klog.V(1).Infof("CreateVolume: no encryption parameters for volume source type %v", source.Type)
-		}
+	opts, err := buildCreateVolumePayload(volName, volSizeGB, volAvailability, volParams, source)
+	if err != nil {
+		return nil, err
 	}
 
 	vol, err := cloud.CreateVolume(ctx, *opts)
@@ -304,6 +269,49 @@ func (cs *controllerServer) deleteVolumeInError(ctx context.Context, vol *iaas.V
 	}
 
 	klog.Infof("Successfully deleted erroneous volume %s", vol.GetId())
+}
+
+func buildCreateVolumePayload(volName string, volSizeGB int64, volAvailability string, volParams stackitParameterConfig, source *iaas.VolumeSource) (*iaas.CreateVolumePayload, error) {
+	opts := &iaas.CreateVolumePayload{
+		Name:             new(volName),
+		PerformanceClass: volParams.PerformanceClass,
+		Size:             new(volSizeGB),
+		AvailabilityZone: volAvailability,
+		//TODO: IaaS API does not allow dots or slashes. Additionally we would like to actually use metadata/annotations
+		//Labels:           new(util.ConvertMapStringToInterface(properties)),
+	}
+
+	// Only set CreateVolumePayload.Source when actually creating volume from source/snapshot/backup
+	if source != nil {
+		if source.Type == string(stackitclient.SnapshotSource) || source.Type == string(stackitclient.VolumeSource) {
+			// Changing the performance class while restoring from Snapshot or Volume is not supported
+			opts.PerformanceClass = nil
+		}
+		klog.V(4).Infof("Creating volume from %s source", source.Type)
+		opts.Source = source
+	}
+
+	// A volume created from a content source (backup, snapshot or volume) inherits its
+	// encryption from that source; IaaS sets it. We MUST never send EncryptionParameters
+	// for such a restore. Only a fresh volume (i.e. without a source source) takes encryption parameters.
+	if volParams.Encrypted != nil {
+		if source == nil {
+			klog.V(1).Infof("CreateVolume: setting up encryption parameters, encrypted: %v", volParams.Encrypted)
+			encrypted, err := strconv.ParseBool(*volParams.Encrypted)
+			if err != nil {
+				return nil, status.Error(codes.InvalidArgument, "parameter encrypted must be of type boolean")
+			}
+			if encrypted {
+				if err := setVolumeEncryptionParameters(opts, volParams); err != nil {
+					return nil, status.Errorf(codes.InvalidArgument, "Failed to set volume encryption parameters: %v", err)
+				}
+			}
+		} else {
+			klog.V(1).Infof("CreateVolume: no encryption parameters for volume source type %v", source.Type)
+		}
+	}
+
+	return opts, nil
 }
 
 func setVolumeEncryptionParameters(opts *iaas.CreateVolumePayload, volParams stackitParameterConfig) error {
