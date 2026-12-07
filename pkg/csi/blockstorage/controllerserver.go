@@ -336,6 +336,25 @@ func setVolumeEncryptionParameters(opts *iaas.CreateVolumePayload, volParams sta
 	return nil
 }
 
+func validateEncryptionConfig(volParams stackitParameterConfig) error {
+	if volParams.PerformanceClass == nil {
+		return errors.New("parameter type must be set for encrypted volumes")
+	}
+	if volParams.KMSServiceAccount == nil {
+		return errors.New("parameter kmsServiceAccount must be set for encrypted volumes")
+	}
+	if volParams.KMSKeyID == nil {
+		return errors.New("parameter kmsKeyID must be set for encrypted volumes")
+	}
+	if volParams.KMSKeyringID == nil {
+		return errors.New("parameter kmsKeyringID must be set for encrypted volumes")
+	}
+	if volParams.KMSKeyVersion == nil {
+		return errors.New("parameter kmsKeyVersion must be set for encrypted volumes")
+	}
+	return nil
+}
+
 func (cs *controllerServer) ControllerModifyVolume(_ context.Context, _ *csi.ControllerModifyVolumeRequest) (*csi.ControllerModifyVolumeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "")
 }
@@ -1116,24 +1135,4 @@ func createVolumeEntries(vlist []iaas.Volume) []*csi.ListVolumesResponse_Entry {
 		}
 	}
 	return entries
-}
-
-// validateEncryptionConfig validates that the required parameters are set
-func validateEncryptionConfig(volParams stackitParameterConfig) error {
-	if volParams.PerformanceClass == nil {
-		return errors.New("parameter type must be set for encrypted volumes")
-	}
-	if volParams.KMSServiceAccount == nil {
-		return errors.New("parameter kmsServiceAccount must be set for encrypted volumes")
-	}
-	if volParams.KMSKeyID == nil {
-		return errors.New("parameter kmsKeyID must be set for encrypted volumes")
-	}
-	if volParams.KMSKeyringID == nil {
-		return errors.New("parameter kmsKeyringID must be set for encrypted volumes")
-	}
-	if volParams.KMSKeyVersion == nil {
-		return errors.New("parameter kmsKeyVersion must be set for encrypted volumes")
-	}
-	return nil
 }
