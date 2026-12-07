@@ -204,8 +204,8 @@ github.com/stackitcloud/stackit-sdk-go/services/resourcemanager v0.28.2 h1:r17bg
 github.com/stackitcloud/stackit-sdk-go/services/resourcemanager v0.28.2/go.mod h1:LD8ilb1sZglUWOIaGoL72DqNV/FZJHzRhTXnWY5etDo=
 github.com/stackitcloud/stackit-sdk-go/services/serviceaccount v0.22.2 h1:K+f3jpGgPV/pkONyxDwZO3/5jGoIUHrJn6W1vPTZQYA=
 github.com/stackitcloud/stackit-sdk-go/services/serviceaccount v0.22.2/go.mod h1:vHCUoS9R08jecVwjNPZ+f5+puEvjdPLz3H2qUS5Hohs=
-github.com/stackitcloud/stackit-sdk-go/services/serviceenablement v1.8.1 h1:QjqYho0BweTpsm/zsJZgdLNpkFp2jUPDkLj3f2myS40=
-github.com/stackitcloud/stackit-sdk-go/services/serviceenablement v1.8.1/go.mod h1:rfRHhOiJB3ZgfM+CqQpCCgBPBIjdIRRHsZTtZjARiYk=
+github.com/stackitcloud/stackit-sdk-go/services/serviceenablement v1.8.2 h1:ks2w7APurCv1jSZhHl2U0Yh2oZl+EO8tuYuUJBSO6Fs=
+github.com/stackitcloud/stackit-sdk-go/services/serviceenablement v1.8.2/go.mod h1:Adgf8fICBr1WB3jz14Oyw2ZFaMq3tSdpM4qphHsau/M=
 github.com/stackitcloud/stackit-sdk-go/services/ske v1.23.2 h1:DY0CIw6T7geeZ+HC+et238ZmgP/OM4z+c3z+7JjoQe8=
 github.com/stackitcloud/stackit-sdk-go/services/ske v1.23.2/go.mod h1:GXzwa8a//bj669NjdRdzB9XN3VaVZACtn4F7QE9f6PQ=
 github.com/stoewer/go-strcase v1.3.1 h1:iS0MdW+kVTxgMoE1LAZyMiYJFKlOzLooE4MxjirtkAs=
