@@ -379,20 +379,20 @@ var _ = Describe("ControllerServer test", Ordered, func() {
 				Entry("snapshot", snapshotContentSource("snapshot-id"),
 					func() {
 						iaasClient.EXPECT().GetSnapshot(gomock.Any(), "snapshot-id").
-							Return(&iaas.Snapshot{Status: new("AVAILABLE"), AvailabilityZone: new("eu01")}, nil)
+							Return(&iaas.Snapshot{Status: new("AVAILABLE"), AvailabilityZone: new("eu01"), Encrypted: new(true)}, nil)
 					},
 					&iaas.VolumeSource{Id: "snapshot-id", Type: "snapshot"}),
 				Entry("backup", snapshotContentSource("backup-id"),
 					func() {
 						iaasClient.EXPECT().GetSnapshot(gomock.Any(), "backup-id").Return(nil, notFoundError())
 						iaasClient.EXPECT().GetBackup(gomock.Any(), "backup-id").
-							Return(&iaas.Backup{Status: new("AVAILABLE")}, nil)
+							Return(&iaas.Backup{Status: new("AVAILABLE"), Encrypted: new(true)}, nil)
 					},
 					&iaas.VolumeSource{Id: "backup-id", Type: "backup"}),
 				Entry("volume", volumeContentSource(),
 					func() {
 						iaasClient.EXPECT().GetVolume(gomock.Any(), "volume-source-id").
-							Return(&iaas.Volume{Status: new("AVAILABLE"), AvailabilityZone: "eu01"}, nil)
+							Return(&iaas.Volume{Status: new("AVAILABLE"), AvailabilityZone: "eu01", Encrypted: new(true)}, nil)
 					},
 					&iaas.VolumeSource{Id: "volume-source-id", Type: "volume"}),
 			)
@@ -469,7 +469,7 @@ var _ = Describe("ControllerServer test", Ordered, func() {
 			func(content *csi.VolumeContentSource, mockSource func(), expectedSource *iaas.VolumeSource, expectedCode codes.Code) {
 				mockSource()
 
-				source, err := fakeCs.resolveVolumeSource(context.Background(), content, "eu01")
+				source, _, err := fakeCs.resolveVolumeSource(context.Background(), content, "eu01")
 				Expect(status.Code(err)).To(Equal(expectedCode))
 				Expect(source).To(Equal(expectedSource))
 			},
@@ -603,51 +603,78 @@ var _ = Describe("ControllerServer test", Ordered, func() {
 		backupSource := &iaas.VolumeSource{Id: "src", Type: "backup"}
 		volumeSource := &iaas.VolumeSource{Id: "src", Type: "volume"}
 
-		DescribeTable("should build the payload",
-			func(params map[string]string, source *iaas.VolumeSource, expected *iaas.CreateVolumePayload, expectedCode codes.Code) {
+		DescribeTable("should build the payload for a fresh volume",
+			func(params map[string]string, expected *iaas.CreateVolumePayload, expectedCode codes.Code) {
 				volParams, err := createParameterConfig(params)
 				Expect(err).ToNot(HaveOccurred())
 
-				payload, err := buildCreateVolumePayload("vol", 20, "eu01", volParams, source)
+				payload, err := buildCreateVolumePayload("vol", 20, "eu01", volParams, nil, false)
 				Expect(status.Code(err)).To(Equal(expectedCode))
 				Expect(payload).To(Equal(expected))
 			},
-			// fresh volume
-			Entry("fresh, no parameters", nil, nil,
+			Entry("fresh, no parameters", nil,
 				expectedPayload(nil, nil, nil), codes.OK),
-			Entry("fresh, performance class", map[string]string{"type": "perf1"}, nil,
+			Entry("fresh, performance class", map[string]string{"type": "perf1"},
 				expectedPayload(new("perf1"), nil, nil), codes.OK),
-			Entry("fresh, encrypted=false: no encryption parameters", encryptionParams(map[string]string{"encrypted": "false"}), nil,
+			Entry("fresh, encrypted=false: no encryption parameters", encryptionParams(map[string]string{"encrypted": "false"}),
 				expectedPayload(new("perf1"), nil, nil), codes.OK),
-			Entry("fresh, encrypted=true", encryptionParams(nil), nil,
+			Entry("fresh, encrypted=true", encryptionParams(nil),
 				expectedPayload(new("perf1"), nil, kekAll), codes.OK),
-			Entry("fresh, encrypted=true with kmsProjectID", encryptionParams(map[string]string{"kmsProjectID": "kms-project"}), nil,
+			Entry("fresh, encrypted=true with kmsProjectID", encryptionParams(map[string]string{"kmsProjectID": "kms-project"}),
 				expectedPayload(new("perf1"), nil, &iaas.VolumeEncryptionParameter{
 					KekKeyId: "kid", KekKeyVersion: 1, KekKeyringId: "krid", ServiceAccount: "sa", KekProjectId: new("kms-project"),
 				}), codes.OK),
-			Entry("fresh, encrypted not a boolean", encryptionParams(map[string]string{"encrypted": "yes please"}), nil,
+			Entry("fresh, encrypted not a boolean", encryptionParams(map[string]string{"encrypted": "yes please"}),
 				nil, codes.InvalidArgument),
-			Entry("fresh, encrypted=true without type", encryptionParams(map[string]string{"type": ""}), nil,
+			Entry("fresh, encrypted=true without type", encryptionParams(map[string]string{"type": ""}),
 				nil, codes.InvalidArgument),
-			Entry("fresh, encrypted=true without kmsServiceAccount", encryptionParams(map[string]string{"kmsServiceAccount": ""}), nil,
+			Entry("fresh, encrypted=true without kmsServiceAccount", encryptionParams(map[string]string{"kmsServiceAccount": ""}),
 				nil, codes.InvalidArgument),
-			Entry("fresh, encrypted=true without kmsKeyID", encryptionParams(map[string]string{"kmsKeyID": ""}), nil,
+			Entry("fresh, encrypted=true without kmsKeyID", encryptionParams(map[string]string{"kmsKeyID": ""}),
 				nil, codes.InvalidArgument),
-			Entry("fresh, encrypted=true without kmsKeyringID", encryptionParams(map[string]string{"kmsKeyringID": ""}), nil,
+			Entry("fresh, encrypted=true without kmsKeyringID", encryptionParams(map[string]string{"kmsKeyringID": ""}),
 				nil, codes.InvalidArgument),
-			Entry("fresh, encrypted=true without kmsKeyVersion", encryptionParams(map[string]string{"kmsKeyVersion": ""}), nil,
+			Entry("fresh, encrypted=true without kmsKeyVersion", encryptionParams(map[string]string{"kmsKeyVersion": ""}),
 				nil, codes.InvalidArgument),
-			Entry("fresh, encrypted=true with non-integer kmsKeyVersion", encryptionParams(map[string]string{"kmsKeyVersion": "v1"}), nil,
+			Entry("fresh, encrypted=true with non-integer kmsKeyVersion", encryptionParams(map[string]string{"kmsKeyVersion": "v1"}),
 				nil, codes.InvalidArgument),
-			// restore: the source governs encryption, the performance class is kept only for backups
-			Entry("snapshot: performance class dropped, no encryption parameters", encryptionParams(nil), snapshotSource,
+		)
+
+		DescribeTable("should build the payload for a restore",
+			func(params map[string]string, source *iaas.VolumeSource, sourceEncrypted bool, expected *iaas.CreateVolumePayload, expectedCode codes.Code) {
+				volParams, err := createParameterConfig(params)
+				Expect(err).ToNot(HaveOccurred())
+
+				payload, err := buildCreateVolumePayload("vol", 20, "eu01", volParams, source, sourceEncrypted)
+				Expect(status.Code(err)).To(Equal(expectedCode))
+				Expect(payload).To(Equal(expected))
+			},
+			// the source governs encryption, the performance class is kept only for backups
+			Entry("snapshot, encrypted=true from encrypted source: performance class dropped, no encryption parameters", encryptionParams(nil), snapshotSource, true,
 				expectedPayload(nil, snapshotSource, nil), codes.OK),
-			Entry("backup: performance class kept, no encryption parameters", encryptionParams(nil), backupSource,
+			Entry("backup, encrypted=true from encrypted source: performance class kept, no encryption parameters", encryptionParams(nil), backupSource, true,
 				expectedPayload(new("perf1"), backupSource, nil), codes.OK),
-			Entry("volume: performance class dropped, no encryption parameters", encryptionParams(nil), volumeSource,
+			Entry("volume, encrypted=true from encrypted source: performance class dropped, no encryption parameters", encryptionParams(nil), volumeSource, true,
 				expectedPayload(nil, volumeSource, nil), codes.OK),
-			Entry("backup: invalid encryption parameters are not validated", encryptionParams(map[string]string{"encrypted": "yes please", "kmsKeyID": ""}), backupSource,
+			Entry("backup, encrypted=false from unencrypted source", map[string]string{"type": "perf1", "encrypted": "false"}, backupSource, false,
 				expectedPayload(new("perf1"), backupSource, nil), codes.OK),
+			Entry("backup, encrypted unset from unencrypted source", map[string]string{"type": "perf1"}, backupSource, false,
+				expectedPayload(new("perf1"), backupSource, nil), codes.OK),
+			Entry("backup, encrypted=true from encrypted source: KMS parameters are not validated", encryptionParams(map[string]string{"kmsKeyID": ""}), backupSource, true,
+				expectedPayload(new("perf1"), backupSource, nil), codes.OK),
+			// the requested encryption must match the source
+			Entry("backup, encrypted=true from unencrypted source", encryptionParams(nil), backupSource, false,
+				nil, codes.InvalidArgument),
+			Entry("backup, encrypted=false from encrypted source", map[string]string{"type": "perf1", "encrypted": "false"}, backupSource, true,
+				nil, codes.InvalidArgument),
+			Entry("backup, encrypted unset from encrypted source: unset means false", map[string]string{"type": "perf1"}, backupSource, true,
+				nil, codes.InvalidArgument),
+			Entry("snapshot, encrypted unset from encrypted source", map[string]string{"type": "perf1"}, snapshotSource, true,
+				nil, codes.InvalidArgument),
+			Entry("volume, encrypted unset from encrypted source", map[string]string{"type": "perf1"}, volumeSource, true,
+				nil, codes.InvalidArgument),
+			Entry("backup, encrypted not a boolean", encryptionParams(map[string]string{"encrypted": "yes please"}), backupSource, true,
+				nil, codes.InvalidArgument),
 		)
 	})
 
