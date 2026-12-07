@@ -157,66 +157,10 @@ func (cs *controllerServer) CreateVolume(ctx context.Context, req *csi.CreateVol
 			properties[mKey] = v
 		}
 	}
-	content := req.GetVolumeContentSource()
-	var sourceVolID string
-	var sourceBackupID string
-	var sourceSnapshotID string
-	var volumeSourceType stackitclient.VolumeSourceTypes
 
-	if content != nil && content.GetSnapshot() != nil {
-		// Backups and Snapshots are the same for Kubernetes
-		sourceSnapshotID = content.GetSnapshot().GetSnapshotId()
-		sourceBackupID = content.GetSnapshot().GetSnapshotId()
-		// By default, we try to clone volumes from snapshots
-		volumeSourceType = stackitclient.SnapshotSource
-
-		snap, err := cloud.GetSnapshot(ctx, sourceSnapshotID)
-		if stackiterrors.IgnoreNotFound(err) != nil {
-			return nil, status.Errorf(codes.Internal, "Failed to retrieve the source snapshot %s: %v", sourceSnapshotID, err)
-		}
-		// If the snapshot exists but is not yet available, fail.
-		if err == nil && *snap.Status != stackitclient.SnapshotReadyStatus {
-			return nil, status.Errorf(codes.Unavailable, "VolumeContentSource Snapshot %s is not yet available. status: %s", sourceSnapshotID, *snap.Status)
-		}
-		// Only continue checking if the Snapshot is found
-		if !stackiterrors.IsNotFound(err) {
-			if snap.GetAvailabilityZone() != volAvailability {
-				return nil, status.Errorf(codes.ResourceExhausted, "Volume must be in the same availability zone as source Snapshot. Got %s Required: %s", volAvailability, snap.GetAvailabilityZone())
-			}
-		}
-
-		// In case a snapshot is not found
-		// check if a Backup with the same ID exists
-		if stackiterrors.IsNotFound(err) {
-			var back *iaas.Backup
-			back, err = cloud.GetBackup(ctx, sourceBackupID)
-			if err != nil {
-				// If there is an error getting the backup as well, fail.
-				return nil, status.Errorf(codes.NotFound, "VolumeContentSource Snapshot or Backup with ID %s not found", sourceBackupID)
-			}
-			if *back.Status != stackitclient.SnapshotReadyStatus {
-				// If the backup exists but is not yet available, fail.
-				return nil, status.Errorf(codes.Unavailable, "VolumeContentSource Backup %s is not yet available. status: %s", sourceBackupID, *back.Status)
-			}
-			// If an available backup is found, create the volume from the backup. Implies that a Snapshot was not found.
-			volumeSourceType = stackitclient.BackupSource
-		}
-	}
-
-	// Clone from a Volume Source
-	if content != nil && content.GetVolume() != nil {
-		sourceVolID = content.GetVolume().GetVolumeId()
-		sourceVolume, err := cloud.GetVolume(ctx, sourceVolID)
-		if err != nil {
-			if stackiterrors.IsNotFound(err) {
-				return nil, status.Errorf(codes.NotFound, "Source Volume %s not found", sourceVolID)
-			}
-			return nil, status.Errorf(codes.Internal, "Failed to retrieve the source volume %s: %v", sourceVolID, err)
-		}
-		if volAvailability != sourceVolume.AvailabilityZone {
-			return nil, status.Errorf(codes.ResourceExhausted, "Volume must be in the same availability zone as source Volume. Got %s Required: %s", volAvailability, sourceVolume.AvailabilityZone)
-		}
-		volumeSourceType = stackitclient.VolumeSource
+	source, err := cs.resolveVolumeSource(ctx, req.GetVolumeContentSource(), volAvailability)
+	if err != nil {
+		return nil, err
 	}
 
 	opts := &iaas.CreateVolumePayload{
@@ -229,36 +173,33 @@ func (cs *controllerServer) CreateVolume(ctx context.Context, req *csi.CreateVol
 	}
 
 	// Only set CreateVolumePayload.Source when actually creating volume from source/snapshot/backup
-	if volumeSourceType != "" {
-		if volumeSourceType == stackitclient.SnapshotSource || volumeSourceType == stackitclient.VolumeSource {
+	if source != nil {
+		if source.Type == string(stackitclient.SnapshotSource) || source.Type == string(stackitclient.VolumeSource) {
 			// Changing the performance class while restoring from Snapshot or Volume is not supported
 			opts.PerformanceClass = nil
 		}
-		// Again sourceSnapshotID == sourceBackupID
-		volumeSourceID := determineSourceIDForSourceType(volumeSourceType, sourceSnapshotID, sourceVolID)
-		klog.V(4).Infof("Creating volume from %s source", volumeSourceType)
-		opts.Source = &iaas.VolumeSource{
-			Id:   volumeSourceID,
-			Type: string(volumeSourceType),
-		}
+		klog.V(4).Infof("Creating volume from %s source", source.Type)
+		opts.Source = source
 	}
 
 	// A volume created from a content source (backup, snapshot or volume) inherits its
 	// encryption from that source; IaaS sets it. We MUST never send EncryptionParameters
 	// for such a restore. Only a fresh volume (i.e. without a source source) takes encryption parameters.
-	if volParams.Encrypted != nil && volumeSourceType == "" {
-		klog.V(1).Infof("CreateVolume: setting up encryption parameters, encrypted: %v", volParams.Encrypted)
-		encrypted, err := strconv.ParseBool(*volParams.Encrypted)
-		if err != nil {
-			return nil, status.Error(codes.InvalidArgument, "parameter encrypted must be of type boolean")
-		}
-		if encrypted {
-			if err := setVolumeEncryptionParameters(opts, volParams); err != nil {
-				return nil, status.Errorf(codes.InvalidArgument, "Failed to set volume encryption parameters: %v", err)
+	if volParams.Encrypted != nil {
+		if source == nil {
+			klog.V(1).Infof("CreateVolume: setting up encryption parameters, encrypted: %v", volParams.Encrypted)
+			encrypted, err := strconv.ParseBool(*volParams.Encrypted)
+			if err != nil {
+				return nil, status.Error(codes.InvalidArgument, "parameter encrypted must be of type boolean")
 			}
+			if encrypted {
+				if err := setVolumeEncryptionParameters(opts, volParams); err != nil {
+					return nil, status.Errorf(codes.InvalidArgument, "Failed to set volume encryption parameters: %v", err)
+				}
+			}
+		} else {
+			klog.V(1).Infof("CreateVolume: no encryption parameters for volume source type %v", source.Type)
 		}
-	} else if volParams.Encrypted != nil {
-		klog.V(1).Infof("CreateVolume: no encryption parameters for volume source type %v", volumeSourceType)
 	}
 
 	vol, err := cloud.CreateVolume(ctx, *opts)
@@ -286,6 +227,61 @@ func (cs *controllerServer) CreateVolume(ctx context.Context, req *csi.CreateVol
 	klog.V(4).Infof("CreateVolume: Successfully created volume %s in Availability Zone: %s of size %d GiB", *vol.Id, vol.AvailabilityZone, *vol.Size)
 
 	return cs.getCreateVolumeResponse(vol), nil
+}
+
+func (cs *controllerServer) resolveVolumeSource(ctx context.Context, content *csi.VolumeContentSource, volAvailability string) (*iaas.VolumeSource, error) {
+	switch {
+	case content.GetSnapshot() != nil:
+		return cs.resolveSnapshotOrBackupSource(ctx, content.GetSnapshot().GetSnapshotId(), volAvailability)
+	case content.GetVolume() != nil:
+		return cs.resolveVolumeCloneSource(ctx, content.GetVolume().GetVolumeId(), volAvailability)
+	default:
+		return nil, nil
+	}
+}
+
+// Kubernetes does not distinguish snapshots and backups: the ID is looked up as a
+// snapshot first and as a backup only if no snapshot with this ID exists.
+func (cs *controllerServer) resolveSnapshotOrBackupSource(ctx context.Context, sourceID, volAvailability string) (*iaas.VolumeSource, error) {
+	snap, err := cs.Instance.GetSnapshot(ctx, sourceID)
+	if stackiterrors.IsNotFound(err) {
+		return cs.resolveBackupSource(ctx, sourceID)
+	}
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "Failed to retrieve the source snapshot %s: %v", sourceID, err)
+	}
+	if snap.GetStatus() != stackitclient.SnapshotReadyStatus {
+		return nil, status.Errorf(codes.Unavailable, "VolumeContentSource Snapshot %s is not yet available. status: %s", sourceID, snap.GetStatus())
+	}
+	if snap.GetAvailabilityZone() != volAvailability {
+		return nil, status.Errorf(codes.ResourceExhausted, "Volume must be in the same availability zone as source Snapshot. Got %s Required: %s", volAvailability, snap.GetAvailabilityZone())
+	}
+	return &iaas.VolumeSource{Id: sourceID, Type: string(stackitclient.SnapshotSource)}, nil
+}
+
+func (cs *controllerServer) resolveBackupSource(ctx context.Context, sourceID string) (*iaas.VolumeSource, error) {
+	back, err := cs.Instance.GetBackup(ctx, sourceID)
+	if err != nil {
+		return nil, status.Errorf(codes.NotFound, "VolumeContentSource Snapshot or Backup with ID %s not found", sourceID)
+	}
+	if back.GetStatus() != stackitclient.SnapshotReadyStatus {
+		return nil, status.Errorf(codes.Unavailable, "VolumeContentSource Backup %s is not yet available. status: %s", sourceID, back.GetStatus())
+	}
+	return &iaas.VolumeSource{Id: sourceID, Type: string(stackitclient.BackupSource)}, nil
+}
+
+func (cs *controllerServer) resolveVolumeCloneSource(ctx context.Context, sourceID, volAvailability string) (*iaas.VolumeSource, error) {
+	sourceVolume, err := cs.Instance.GetVolume(ctx, sourceID)
+	if stackiterrors.IsNotFound(err) {
+		return nil, status.Errorf(codes.NotFound, "Source Volume %s not found", sourceID)
+	}
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "Failed to retrieve the source volume %s: %v", sourceID, err)
+	}
+	if sourceVolume.AvailabilityZone != volAvailability {
+		return nil, status.Errorf(codes.ResourceExhausted, "Volume must be in the same availability zone as source Volume. Got %s Required: %s", volAvailability, sourceVolume.AvailabilityZone)
+	}
+	return &iaas.VolumeSource{Id: sourceID, Type: string(stackitclient.VolumeSource)}, nil
 }
 
 func (cs *controllerServer) deleteVolumeInError(ctx context.Context, vol *iaas.Volume) {
@@ -1093,20 +1089,6 @@ func (cs *controllerServer) getCreateVolumeResponse(vol *iaas.Volume) *csi.Creat
 	}
 
 	return resp
-}
-
-// determineSourceIDForSourceType returns the correct sourceID for the given stackitclient.VolumeSourceTypes
-func determineSourceIDForSourceType(srcType stackitclient.VolumeSourceTypes, sourceSnapshotID, sourceVolID string) string {
-	switch srcType {
-	case stackitclient.BackupSource:
-		return sourceSnapshotID
-	case stackitclient.SnapshotSource:
-		return sourceSnapshotID
-	case stackitclient.VolumeSource:
-		return sourceVolID
-	default:
-		return ""
-	}
 }
 
 func createParameterConfig(parameters map[string]string) (stackitParameterConfig, error) {
