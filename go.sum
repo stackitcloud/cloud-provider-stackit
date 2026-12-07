@@ -202,8 +202,8 @@ github.com/stackitcloud/stackit-sdk-go/services/authorization v0.16.1 h1:jAvHOdR
 github.com/stackitcloud/stackit-sdk-go/services/authorization v0.16.1/go.mod h1:NDKpH6X6xat8kBy64eX8niFJrP0UNyk/Qmmoo0zVZJM=
 github.com/stackitcloud/stackit-sdk-go/services/iaas v1.16.1 h1:iFqJmMagYgNKlWx3pKgitih4eYxLgef+RVNRBoKQY+U=
 github.com/stackitcloud/stackit-sdk-go/services/iaas v1.16.1/go.mod h1:ednevNqYcWgMVLUmIwnOu1VEPBLtZcvzHgvSXDSOS4w=
-github.com/stackitcloud/stackit-sdk-go/services/loadbalancer v1.17.1 h1:GNrBBCLOywGtY2Q3eSmibwxT9tXda+A3iA8Mu5KqoA8=
-github.com/stackitcloud/stackit-sdk-go/services/loadbalancer v1.17.1/go.mod h1:mXhTxCiBGiTa+7zwMlTt8pO2i6VJ7Ky2wQURMQdzQYw=
+github.com/stackitcloud/stackit-sdk-go/services/loadbalancer v1.17.2 h1:AyF4L8BFPxYll8JARyMmt4QKqlIqa0MdIQPzgwdRfeI=
+github.com/stackitcloud/stackit-sdk-go/services/loadbalancer v1.17.2/go.mod h1:SkKTUALEk6nTEqqkGfHI6IAouAFvRgHF5d6rlGneaYM=
 github.com/stackitcloud/stackit-sdk-go/services/resourcemanager v0.28.1 h1:O3/L7L1Xw135WNgGMEhiqYvSNCduha6j6RLgT7E6rtI=
 github.com/stackitcloud/stackit-sdk-go/services/resourcemanager v0.28.1/go.mod h1:dbjAC3GR1ZZdBrBtNTxk8lCOkjaurZ2EOJ4bWsPlcpw=
 github.com/stackitcloud/stackit-sdk-go/services/serviceaccount v0.22.1 h1:sSkvAknm7Ao40FTCRAiDjEOmtduL8CAL29XuQeMvDO0=
