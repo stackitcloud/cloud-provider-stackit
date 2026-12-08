@@ -544,7 +544,7 @@ func (i *iaasClient) WaitDiskAttached(ctx context.Context, instanceID, volumeID 
 		if serverID := volume.GetServerId(); serverID != "" && serverID != instanceID {
 			return false, fmt.Errorf("volume %s is attached to server %s, not %s", volumeID, serverID, instanceID)
 		}
-		if slices.Contains(volumeErrorStates, volume.GetStatus()) {
+		if IsVolumeInError(volume.GetStatus()) {
 			return false, fmt.Errorf("volume %s is in error state %s", volumeID, volume.GetStatus())
 		}
 		return volume.GetServerId() == instanceID && slices.Contains(volumeUsableStatuses, volume.GetStatus()), nil
