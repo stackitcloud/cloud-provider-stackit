@@ -206,8 +206,8 @@ github.com/stackitcloud/stackit-sdk-go/services/serviceaccount v0.22.2 h1:K+f3jp
 github.com/stackitcloud/stackit-sdk-go/services/serviceaccount v0.22.2/go.mod h1:vHCUoS9R08jecVwjNPZ+f5+puEvjdPLz3H2qUS5Hohs=
 github.com/stackitcloud/stackit-sdk-go/services/serviceenablement v1.8.2 h1:ks2w7APurCv1jSZhHl2U0Yh2oZl+EO8tuYuUJBSO6Fs=
 github.com/stackitcloud/stackit-sdk-go/services/serviceenablement v1.8.2/go.mod h1:Adgf8fICBr1WB3jz14Oyw2ZFaMq3tSdpM4qphHsau/M=
-github.com/stackitcloud/stackit-sdk-go/services/ske v1.23.2 h1:DY0CIw6T7geeZ+HC+et238ZmgP/OM4z+c3z+7JjoQe8=
-github.com/stackitcloud/stackit-sdk-go/services/ske v1.23.2/go.mod h1:GXzwa8a//bj669NjdRdzB9XN3VaVZACtn4F7QE9f6PQ=
+github.com/stackitcloud/stackit-sdk-go/services/ske v1.23.3 h1:Kg3feEnaAfRgx5sSD2OCJgx2k4/R4LfiTbXYZJhB0Go=
+github.com/stackitcloud/stackit-sdk-go/services/ske v1.23.3/go.mod h1:GXzwa8a//bj669NjdRdzB9XN3VaVZACtn4F7QE9f6PQ=
 github.com/stoewer/go-strcase v1.3.1 h1:iS0MdW+kVTxgMoE1LAZyMiYJFKlOzLooE4MxjirtkAs=
 github.com/stoewer/go-strcase v1.3.1/go.mod h1:fAH5hQ5pehh+j3nZfvwdk2RgEgQjAoM8wodgtPmh1xo=
 github.com/stretchr/objx v0.1.0/go.mod h1:HFkY916IF+rwdDfMAkV7OtwuqBVzrE8GR6GFx+wExME=
