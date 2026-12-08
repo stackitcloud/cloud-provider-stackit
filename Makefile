@@ -168,6 +168,7 @@ test-e2e: image-stackit-csi-plugin-test $(KUBETEST2_TESTER_GINKGO) $(KUBETEST2_S
 	--up \
 	--down \
 	--test=ginkgo \
+	--post-test-cmd="$(CURDIR)/hack/e2e-collect-logs.sh" \
 	--run-id "$(E2E_RUN_ID)" \
 	--rundir "$(CURDIR)/_rundir" \
 	--region "eu01" \
@@ -179,7 +180,7 @@ test-e2e: image-stackit-csi-plugin-test $(KUBETEST2_TESTER_GINKGO) $(KUBETEST2_S
 	--node-image-version "$(E2E_IMAGE_VERSION)" \
 	--nodepool-name "default" \
 	--volume-size 100 \
-	--kubeconfig-expiration-seconds 3600 \
+	--kubeconfig-expiration-seconds 7200 \
 	--csi-image-name "$(REGISTRY)/$(REPO)/stackit-csi-plugin" \
 	--csi-image-tag "$(VERSION)-kubetest2" \
 	-- \
