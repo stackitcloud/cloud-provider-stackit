@@ -46,7 +46,7 @@ images: $(foreach image,$(BUILD_IMAGES),image-$(image))
 CCM_CONTROLLERS ?= node-route-controller
 CCM_CLUSTER_NAME ?= kubernetes
 CCM_CLUSTER_CIDR ?= 100.64.0.0/13
-run-cloud-controller-manager: cloud-controller-manager 
+run-cloud-controller-manager: cloud-controller-manager
 	STACKIT_SERVICE_ACCOUNT_TOKEN=$$(stackit auth get-access-token -o pretty) \
 		bin/cloud-controller-manager --cloud-provider=stackit \
 		--cluster-name=$(CCM_CLUSTER_NAME) \
@@ -180,7 +180,7 @@ test-e2e: image-stackit-csi-plugin-test $(KUBETEST2_TESTER_GINKGO) $(KUBETEST2_S
 	--nodepool-name "default" \
 	--volume-size 100 \
 	--kubeconfig-expiration-seconds 3600 \
-	--csi-image-name "$(REGISTRY)/$(REPO)/stackit-csi-plugin-dev" \
+	--csi-image-name "$(REGISTRY)/$(REPO)/stackit-csi-plugin" \
 	--csi-image-tag "$(VERSION)-kubetest2" \
 	-- \
 	--test-package-version="$(KUBERNETES_TEST_VERSION)" \
