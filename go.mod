@@ -19,7 +19,7 @@ require (
 	github.com/stackitcloud/stackit-sdk-go/services/authorization v0.16.3
 	github.com/stackitcloud/stackit-sdk-go/services/iaas v1.16.3
 	github.com/stackitcloud/stackit-sdk-go/services/loadbalancer v1.17.3
-	github.com/stackitcloud/stackit-sdk-go/services/resourcemanager v0.28.2
+	github.com/stackitcloud/stackit-sdk-go/services/resourcemanager v0.28.3
 	github.com/stackitcloud/stackit-sdk-go/services/serviceaccount v0.22.3
 	github.com/stackitcloud/stackit-sdk-go/services/serviceenablement v1.8.3
 	github.com/stackitcloud/stackit-sdk-go/services/ske v1.23.3
