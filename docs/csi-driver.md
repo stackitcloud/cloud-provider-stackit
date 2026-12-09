@@ -141,7 +141,9 @@ parameters:
 
 #### Encryption of restored and cloned volumes
 
-You can create a volume from a snapshot, a backup, or a different volume (the source). The new volume always gets the encryption of the source. The driver does not send the KMS parameters for this volume, and it does not examine them.
+You can create a volume from a snapshot, a backup, or a different volume (the source). 
+
+**The new volume always gets the encryption of the source. The driver does not send the KMS parameters for this volume, and it does not examine them.**
 
 The `encrypted` parameter of the StorageClass must agree with the source:
 
