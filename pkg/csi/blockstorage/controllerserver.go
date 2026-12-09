@@ -202,7 +202,9 @@ func (cs *controllerServer) CreateVolume(ctx context.Context, req *csi.CreateVol
 	return cs.getCreateVolumeResponse(vol), nil
 }
 
-func (cs *controllerServer) resolveVolumeSource(ctx context.Context, content *csi.VolumeContentSource, volAvailability string) (*iaas.VolumeSource, bool, error) {
+// resolveVolumeSource checks all possible content sources for a new volume (snapshot/backup/other volume)
+// and returns the actually configured source and its encryption state. snapshot/backup are prefered over another volume.
+func (cs *controllerServer) resolveVolumeSource(ctx context.Context, content *csi.VolumeContentSource, volAvailability string) (source *iaas.VolumeSource, sourceEncrypted bool, err error) {
 	switch {
 	case content.GetSnapshot() != nil:
 		return cs.resolveSnapshotOrBackupSource(ctx, content.GetSnapshot().GetSnapshotId(), volAvailability)
@@ -213,9 +215,9 @@ func (cs *controllerServer) resolveVolumeSource(ctx context.Context, content *cs
 	}
 }
 
-// Kubernetes does not distinguish snapshots and backups: the ID is looked up as a
-// snapshot first and as a backup only if no snapshot with this ID exists.
-func (cs *controllerServer) resolveSnapshotOrBackupSource(ctx context.Context, sourceID, volAvailability string) (*iaas.VolumeSource, bool, error) {
+func (cs *controllerServer) resolveSnapshotOrBackupSource(ctx context.Context, sourceID, volAvailability string) (source *iaas.VolumeSource, sourceEncrypted bool, err error) {
+	// Kubernetes does not distinguish snapshots and backups: the ID is looked up as a
+	// snapshot first and as a backup only if no snapshot with this ID exists.
 	snap, err := cs.Instance.GetSnapshot(ctx, sourceID)
 	if stackiterrors.IsNotFound(err) {
 		return cs.resolveBackupSource(ctx, sourceID)
@@ -232,7 +234,7 @@ func (cs *controllerServer) resolveSnapshotOrBackupSource(ctx context.Context, s
 	return &iaas.VolumeSource{Id: sourceID, Type: string(stackitclient.SnapshotSource)}, snap.GetEncrypted(), nil
 }
 
-func (cs *controllerServer) resolveBackupSource(ctx context.Context, sourceID string) (*iaas.VolumeSource, bool, error) {
+func (cs *controllerServer) resolveBackupSource(ctx context.Context, sourceID string) (source *iaas.VolumeSource, sourceEncrypted bool, err error) {
 	back, err := cs.Instance.GetBackup(ctx, sourceID)
 	if err != nil {
 		return nil, false, status.Errorf(codes.NotFound, "VolumeContentSource Snapshot or Backup with ID %s not found", sourceID)
@@ -243,7 +245,7 @@ func (cs *controllerServer) resolveBackupSource(ctx context.Context, sourceID st
 	return &iaas.VolumeSource{Id: sourceID, Type: string(stackitclient.BackupSource)}, back.GetEncrypted(), nil
 }
 
-func (cs *controllerServer) resolveVolumeCloneSource(ctx context.Context, sourceID, volAvailability string) (*iaas.VolumeSource, bool, error) {
+func (cs *controllerServer) resolveVolumeCloneSource(ctx context.Context, sourceID, volAvailability string) (source *iaas.VolumeSource, sourceEncrypted bool, err error) {
 	sourceVolume, err := cs.Instance.GetVolume(ctx, sourceID)
 	if stackiterrors.IsNotFound(err) {
 		return nil, false, status.Errorf(codes.NotFound, "Source Volume %s not found", sourceID)
