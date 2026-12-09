@@ -59,6 +59,9 @@ type IaaSClient interface {
 const (
 	VolumeAvailableStatus         = "AVAILABLE"
 	VolumeAttachedStatus          = "ATTACHED"
+	VolumeCreatingStatus          = "CREATING"
+	VolumeRestoringBackupStatus   = "RESTORING-BACKUP"
+	VolumeDownloadingStatus       = "DOWNLOADING"
 	VolumeErrorStatus             = "ERROR"
 	VolumeRetryableKMSErrorStatus = "ERROR_KMS-ENCRYPTION-PARAMS"
 	diskAttachInitDelay           = 1 * time.Second
@@ -103,6 +106,7 @@ var (
 	volumeExpandableStates     = []string{VolumeAttachedStatus, VolumeAvailableStatus}
 	volumeResizedStates        = []string{VolumeAvailableStatus, VolumeAttachedStatus}
 	volumeUsableStates         = []string{VolumeAttachedStatus} // keep this as slice for symmetry with the other status checks
+	volumeProvisioningStates   = []string{VolumeCreatingStatus, VolumeRestoringBackupStatus, VolumeDownloadingStatus}
 )
 
 func IsVolumeInError(status string) bool {
@@ -123,6 +127,10 @@ func IsVolumeResized(status string) bool {
 
 func IsVolumeUsable(volumeStatus string) bool {
 	return slices.Contains(volumeUsableStates, volumeStatus)
+}
+
+func IsVolumeProvisioning(status string) bool {
+	return slices.Contains(volumeProvisioningStates, status)
 }
 
 var volumeResizeBackoff = wait.Backoff{
@@ -500,6 +508,9 @@ func (i *iaasClient) WaitVolumeResized(ctx context.Context, volumeID string, siz
 	}
 	volume, err := i.waitVolume(ctx, volumeID, volumeResizeBackoff, resized)
 	if wait.Interrupted(err) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return fmt.Errorf("volume %s has size %d GiB after resize, requested %d GiB: the storage backend probably rejected the resize", volumeID, volume.GetSize(), sizeGB)
 	}
 	return err
@@ -511,7 +522,7 @@ func (i *iaasClient) WaitVolumeTargetStatusWithCustomBackoff(ctx context.Context
 	}
 	volume, err := i.waitVolume(ctx, volumeID, backoff, inTargetStatus)
 	if wait.Interrupted(err) {
-		err = fmt.Errorf("timeout on waiting for volume %s status to be in %v", volumeID, tStatus)
+		err = fmt.Errorf("timeout on waiting for volume %s status to be in %v: %w", volumeID, tStatus, err)
 	}
 	return volume, err
 }
