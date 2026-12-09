@@ -74,7 +74,7 @@ const (
 
 const (
 	BackupDescription                    = "Created by STACKIT CSI driver"
-	backupReadyStatus                    = "AVAILABLE"
+	BackupReadyStatus                    = "AVAILABLE"
 	backupErrorStatus                    = "error"
 	BackupMaxDurationSecondsPerGBDefault = 20
 	BackupMaxDurationPerGB               = "backup-max-duration-seconds-per-gb"
@@ -395,7 +395,7 @@ func (i *iaasClient) backupIsReady(ctx context.Context, backupID string) (bool, 
 		return false, errors.New("backup is in error state")
 	}
 
-	return *backup.Status == backupReadyStatus, nil
+	return *backup.Status == BackupReadyStatus, nil
 }
 
 //nolint:gocritic // Payload is passed by value to match the shared IaaSClient interface.
