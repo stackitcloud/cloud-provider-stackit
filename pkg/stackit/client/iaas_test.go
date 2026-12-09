@@ -459,11 +459,11 @@ var _ = Describe("Backup", func() {
 			mockIaaSClient.EXPECT().
 				GetBackup(gomock.Any(), gomock.Any(), gomock.Any(), "backup-id").
 				Return(iaas.ApiGetBackupRequest{ApiService: mockIaaSClient}).AnyTimes()
-			mockIaaSClient.EXPECT().GetBackupExecute(gomock.Any()).Return(&iaas.Backup{Id: new("backup-id"), Status: new(backupReadyStatus)}, nil).AnyTimes()
+			mockIaaSClient.EXPECT().GetBackupExecute(gomock.Any()).Return(&iaas.Backup{Id: new("backup-id"), Status: new(BackupReadyStatus)}, nil).AnyTimes()
 
 			status, err := client.WaitBackupReady(context.Background(), "backup-id", 1, 1)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(*status).To(Equal(backupReadyStatus))
+			Expect(*status).To(Equal(BackupReadyStatus))
 		})
 
 		It("returns error on timeout or wait failure", func() {
