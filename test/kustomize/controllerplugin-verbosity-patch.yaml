@@ -1,0 +1,18 @@
+# Raise the log verbosity of the CSI controller for e2e runs, so the collected logs show the attach/detach details.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: csi-stackit-controllerplugin
+  namespace: kube-system
+spec:
+  template:
+    spec:
+      containers:
+      - name: stackit-csi-plugin
+        args:
+        - /bin/stackit-csi-plugin
+        - "--endpoint=$(CSI_ENDPOINT)"
+        - "--cloud-config=$(CLOUD_CONFIG)"
+        - "--cluster=$(CLUSTER_NAME)"
+        - "--provide-node-service=false"
+        - "--v=4"
