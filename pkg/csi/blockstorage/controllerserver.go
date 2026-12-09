@@ -1116,7 +1116,7 @@ func createParameterConfig(parameters map[string]string) (stackitParameterConfig
 	var config stackitParameterConfig
 	err := mapstructure.Decode(parameters, &config)
 	if err != nil {
-		return config, err
+		return stackitParameterConfig{}, err
 	}
 	return config, nil
 }
