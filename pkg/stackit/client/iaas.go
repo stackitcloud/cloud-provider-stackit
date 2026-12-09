@@ -423,7 +423,7 @@ func (i *iaasClient) DeleteVolume(ctx context.Context, volumeID string) error {
 }
 
 // AttachVolume attaches a volume to a server. It performs no pre-checks: IaaS
-// validates the request and returns the corresponding error from the create API.
+// validates the request and returns the corresponding error from the attach API.
 func (i *iaasClient) AttachVolume(ctx context.Context, serverID, volumeID string, payload iaas.AddVolumeToServerPayload) error {
 	_, err := execute(ctx, func(ctx context.Context) (any, error) {
 		return i.Client.
