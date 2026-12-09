@@ -463,17 +463,20 @@ func (cs *controllerServer) ControllerUnpublishVolume(ctx context.Context, req *
 
 	// No server existence pre-check: IaaS returns not-found when the server (or the
 	// attachment) is already gone, which we treat as a successful detach below.
-	err := cloud.DetachVolume(ctx, instanceID, volumeID)
-	if err != nil {
-		if stackiterrors.IsNotFound(err) {
-			klog.V(3).Infof("ControllerUnpublishVolume assuming volume %s is detached, because it does not exist", volumeID)
-			return &csi.ControllerUnpublishVolumeResponse{}, nil
-		}
+	switch err := cloud.DetachVolume(ctx, instanceID, volumeID); {
+	case err == nil:
+	case stackiterrors.IsNotFound(err):
+		klog.V(3).Infof("ControllerUnpublishVolume assuming volume %s is detached, because it does not exist", volumeID)
+		return &csi.ControllerUnpublishVolumeResponse{}, nil
+	case stackiterrors.IsInvalidError(err):
+		// IaaS rejects the detach of an already detached volume (status AVAILABLE) with 400. WaitDiskDetached verifies the actual state.
+		klog.V(4).Infof("[ControllerUnpublishVolume] DetachVolume %s from %s rejected, verifying attachment state: %v", volumeID, instanceID, err)
+	default:
 		klog.Errorf("Failed to DetachVolume: %v", err)
 		return nil, status.Errorf(codes.Internal, "ControllerUnpublishVolume Detach Volume failed with error %v", err)
 	}
 
-	err = cloud.WaitDiskDetached(ctx, instanceID, volumeID)
+	err := cloud.WaitDiskDetached(ctx, instanceID, volumeID)
 	if err != nil {
 		klog.Errorf("Failed to WaitDiskDetached: %v", err)
 		if stackiterrors.IsNotFound(err) {
