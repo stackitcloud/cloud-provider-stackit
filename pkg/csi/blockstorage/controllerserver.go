@@ -237,7 +237,7 @@ func (cs *controllerServer) resolveBackupSource(ctx context.Context, sourceID st
 	if err != nil {
 		return nil, false, status.Errorf(codes.NotFound, "VolumeContentSource Snapshot or Backup with ID %s not found", sourceID)
 	}
-	if back.GetStatus() != stackitclient.SnapshotReadyStatus {
+	if back.GetStatus() != stackitclient.BackupReadyStatus {
 		return nil, false, status.Errorf(codes.Unavailable, "VolumeContentSource Backup %s is not yet available. status: %s", sourceID, back.GetStatus())
 	}
 	return &iaas.VolumeSource{Id: sourceID, Type: string(stackitclient.BackupSource)}, back.GetEncrypted(), nil
