@@ -22,8 +22,8 @@ kubectl -n kube-system get pods -l app=csi-stackit-nodeplugin -o name 2>/dev/nul
 done
 
 kubectl -n kube-system get pods -o wide > "$out/kube-system-pods.txt" 2>&1
-kubectl get volumeattachments,pv -o wide > "$out/volumeattachments-pvs.txt" 2>&1
-kubectl get volumeattachments,pv -o yaml > "$out/volumeattachments-pvs.yaml" 2>&1
+kubectl get volumeattachments,pv,pvc -A -o wide > "$out/storage.txt" 2>&1
+kubectl get volumeattachments,pv,pvc -A -o yaml > "$out/storage.yaml" 2>&1
 kubectl get events -A --sort-by=.lastTimestamp > "$out/events.txt" 2>&1
 
 # Log collection must never change the result of the e2e run.
