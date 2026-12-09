@@ -61,6 +61,9 @@ const (
 	VolumeAvailableStatus         = "AVAILABLE"
 	VolumeAttachedStatus          = "ATTACHED"
 	VolumeInUseStatus             = "IN_USE"
+	VolumeCreatingStatus          = "CREATING"
+	VolumeRestoringBackupStatus   = "RESTORING-BACKUP"
+	VolumeDownloadingStatus       = "DOWNLOADING"
 	VolumeErrorStatus             = "ERROR"
 	VolumeRetryableKMSErrorStatus = "ERROR_KMS-ENCRYPTION-PARAMS"
 	diskAttachInitDelay           = 1 * time.Second
@@ -69,6 +72,7 @@ const (
 	diskDetachInitDelay           = 1 * time.Second
 	diskDetachFactor              = 1.2
 	diskDetachSteps               = 13
+	defaultVolumeWaitTimeout      = 10 * time.Minute
 	VolumeDescription             = "Created by STACKIT CSI driver"
 )
 
@@ -102,6 +106,7 @@ const (
 var (
 	volumeErrorStates          = []string{"ERROR", "ERROR_BACKING-UP", "ERROR_DELETING", "ERROR_RESIZING", "ERROR_RESTORING-BACKUP"}
 	volumeRetryAbleErrorStates = []string{VolumeRetryableKMSErrorStatus}
+	volumeProvisioningStates   = []string{VolumeCreatingStatus, VolumeRestoringBackupStatus, VolumeDownloadingStatus}
 )
 
 func IsVolumeInError(status string) bool {
@@ -110,6 +115,10 @@ func IsVolumeInError(status string) bool {
 
 func IsVolumeRetryAble(status string) bool {
 	return slices.Contains(volumeRetryAbleErrorStates, status)
+}
+
+func IsVolumeProvisioning(status string) bool {
+	return slices.Contains(volumeProvisioningStates, status)
 }
 
 var volumeResizedStatuses = []string{VolumeAvailableStatus, VolumeAttachedStatus}
@@ -492,6 +501,9 @@ func (i *iaasClient) WaitVolumeResized(ctx context.Context, volumeID string, siz
 	}
 	volume, err := i.waitVolume(ctx, volumeID, volumeResizeBackoff, resized)
 	if wait.Interrupted(err) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return fmt.Errorf("volume %s has size %d GiB after resize, requested %d GiB: the storage backend probably rejected the resize", volumeID, volume.GetSize(), sizeGB)
 	}
 	return err
@@ -503,14 +515,18 @@ func (i *iaasClient) WaitVolumeTargetStatusWithCustomBackoff(ctx context.Context
 	}
 	volume, err := i.waitVolume(ctx, volumeID, backoff, inTargetStatus)
 	if wait.Interrupted(err) {
-		err = fmt.Errorf("timeout on waiting for volume %s status to be in %v", volumeID, tStatus)
+		err = fmt.Errorf("timeout on waiting for volume %s status to be in %v: %w", volumeID, tStatus, err)
 	}
 	return volume, err
 }
 
+// waitVolume polls GetVolume until done returns true, the volume enters an error state, or
+// ctx/backoff stops it. ExponentialBackoffWithContext exits immediately when Cap sets
+// Steps to 0, so capped/stepless waits use DelayFunc().Until to keep polling at Cap until
+// ctx expires, while fixed-step waits (such as WaitVolumeResized) stay bounded by Steps.
 func (i *iaasClient) waitVolume(ctx context.Context, volumeID string, backoff wait.Backoff, done func(*iaas.Volume) bool) (*iaas.Volume, error) {
 	var lastVolume *iaas.Volume
-	err := wait.ExponentialBackoff(backoff, func() (bool, error) {
+	condition := func(ctx context.Context) (bool, error) {
 		volume, err := i.GetVolume(ctx, volumeID)
 		if err != nil {
 			return false, err
@@ -523,7 +539,25 @@ func (i *iaasClient) waitVolume(ctx context.Context, volumeID string, backoff wa
 			return false, fmt.Errorf("volume is in Error State : %s", volume.GetStatus())
 		}
 		return false, nil
-	})
+	}
+
+	if backoff.Cap > 0 || backoff.Steps <= 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, defaultVolumeWaitTimeout)
+			defer cancel()
+		}
+		if backoff.Duration <= 0 {
+			backoff.Duration = time.Second
+		}
+		err := backoff.DelayFunc().Until(ctx, true, true, condition)
+		return lastVolume, err
+	}
+
+	err := wait.ExponentialBackoffWithContext(ctx, backoff, condition)
 	return lastVolume, err
 }
 
@@ -534,7 +568,7 @@ func (i *iaasClient) WaitDiskAttached(ctx context.Context, instanceID, volumeID 
 		Steps:    diskAttachSteps,
 	}
 
-	err := wait.ExponentialBackoff(backoff, func() (bool, error) {
+	err := wait.ExponentialBackoffWithContext(ctx, backoff, func(ctx context.Context) (bool, error) {
 		volume, err := i.GetVolume(ctx, volumeID)
 		if err != nil {
 			// A volume deleted during the sleep phase must not abort the loop as a
@@ -564,7 +598,7 @@ func (i *iaasClient) WaitDiskDetached(ctx context.Context, instanceID, volumeID 
 		Steps:    diskDetachSteps,
 	}
 
-	err := wait.ExponentialBackoff(backoff, func() (bool, error) {
+	err := wait.ExponentialBackoffWithContext(ctx, backoff, func(ctx context.Context) (bool, error) {
 		volume, err := i.GetVolume(ctx, volumeID)
 		if err != nil {
 			return false, err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -660,6 +661,86 @@ var _ = Describe("Volume", func() {
 			)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(volume).To(BeIdenticalTo(updatedVolume))
+		})
+
+		Describe("WaitVolumeTargetStatusWithCustomBackoff with capped backoff", func() {
+			expectVolumeStatus := func(status string) {
+				mockIaaSClient.EXPECT().
+					GetVolume(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(iaas.ApiGetVolumeRequest{ApiService: mockIaaSClient})
+				mockIaaSClient.EXPECT().GetVolumeExecute(gomock.Any()).
+					Return(&iaas.Volume{Id: new(volumeID), Status: new(status)}, nil)
+			}
+
+			cappedBackoff := wait.Backoff{
+				Duration: 5 * time.Millisecond,
+				Factor:   1.5,
+				Steps:    10,
+				Cap:      10 * time.Millisecond,
+			}
+
+			It("polls across multiple iterations until the target status is reached", func() {
+				expectVolumeStatus(VolumeRestoringBackupStatus)
+				expectVolumeStatus(VolumeRestoringBackupStatus)
+				expectVolumeStatus(VolumeAvailableStatus)
+
+				volume, err := client.WaitVolumeTargetStatusWithCustomBackoff(
+					context.Background(), volumeID, []string{VolumeAvailableStatus}, cappedBackoff,
+				)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(volume.GetStatus()).To(Equal(VolumeAvailableStatus))
+			})
+
+			It("fails fast when the volume enters an error state", func() {
+				expectVolumeStatus(VolumeRestoringBackupStatus)
+				expectVolumeStatus("ERROR_RESTORING-BACKUP")
+
+				volume, err := client.WaitVolumeTargetStatusWithCustomBackoff(
+					context.Background(), volumeID, []string{VolumeAvailableStatus}, cappedBackoff,
+				)
+				Expect(err).To(MatchError(ContainSubstring("ERROR_RESTORING-BACKUP")))
+				Expect(volume.GetStatus()).To(Equal("ERROR_RESTORING-BACKUP"))
+			})
+
+			It("stops polling immediately when the context deadline is exceeded", func() {
+				mockIaaSClient.EXPECT().
+					GetVolume(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(iaas.ApiGetVolumeRequest{ApiService: mockIaaSClient}).AnyTimes()
+				mockIaaSClient.EXPECT().GetVolumeExecute(gomock.Any()).
+					Return(&iaas.Volume{Id: new(volumeID), Status: new(VolumeRestoringBackupStatus)}, nil).AnyTimes()
+
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+				defer cancel()
+
+				volume, err := client.WaitVolumeTargetStatusWithCustomBackoff(
+					ctx, volumeID, []string{VolumeAvailableStatus}, cappedBackoff,
+				)
+				Expect(err).To(MatchError(context.DeadlineExceeded))
+				Expect(volume.GetStatus()).To(Equal(VolumeRestoringBackupStatus))
+			})
+
+			It("stops polling immediately when the context is canceled", func() {
+				ctx, cancel := context.WithCancel(context.Background())
+
+				mockIaaSClient.EXPECT().
+					GetVolume(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(iaas.ApiGetVolumeRequest{ApiService: mockIaaSClient})
+				mockIaaSClient.EXPECT().GetVolumeExecute(gomock.Any()).
+					DoAndReturn(func(_ iaas.ApiGetVolumeRequest) (*iaas.Volume, error) {
+						cancel()
+						return &iaas.Volume{Id: new(volumeID), Status: new(VolumeRestoringBackupStatus)}, nil
+					})
+
+				_, err := client.WaitVolumeTargetStatusWithCustomBackoff(
+					ctx, volumeID, []string{VolumeAvailableStatus}, wait.Backoff{
+						Duration: 10 * time.Second,
+						Factor:   1.5,
+						Steps:    10,
+						Cap:      30 * time.Second,
+					},
+				)
+				Expect(err).To(MatchError(context.Canceled))
+			})
 		})
 
 		It("WaitDiskAttached returns error on timeout", func() {

@@ -308,6 +308,96 @@ var _ = Describe("ControllerServer test", Ordered, func() {
 			Expect(err.Error()).To(ContainSubstring("is not in available state"))
 		})
 
+		It("should not delete an existing volume in ERROR_RESTORING-BACKUP state when cleanup is enabled", func() {
+			req := &csi.CreateVolumeRequest{
+				Name:               "new volume",
+				VolumeCapabilities: stdVolCaps,
+				CapacityRange:      stdCapRange,
+			}
+			fakeCs.Driver.deleteVolumesInErrorState = true
+
+			iaasClient.EXPECT().GetVolumesByName(gomock.Any(), "new volume").Return([]iaas.Volume{
+				{
+					Id:               new("existing-restore-error-volume-id"),
+					Name:             new("new volume"),
+					Size:             new(int64(20)),
+					Status:           new("ERROR_RESTORING-BACKUP"),
+					AvailabilityZone: "eu01",
+				},
+			}, nil)
+
+			_, err := fakeCs.CreateVolume(context.Background(), req)
+			Expect(err).To(HaveOccurred())
+			Expect(status.Code(err)).To(Equal(codes.Internal))
+			Expect(err.Error()).To(ContainSubstring("is not in available state"))
+		})
+
+		DescribeTable("should resume waiting for an existing volume in a provisioning state",
+			func(provisioningStatus string) {
+				req := &csi.CreateVolumeRequest{
+					Name:               "new volume",
+					VolumeCapabilities: stdVolCaps,
+					CapacityRange:      stdCapRange,
+				}
+
+				existingVol := iaas.Volume{
+					Id:               new("existing-provisioning-volume-id"),
+					Name:             new("new volume"),
+					Size:             new(int64(20)),
+					Status:           new(provisioningStatus),
+					AvailabilityZone: "eu01",
+				}
+				availableVol := &iaas.Volume{
+					Id:               new("existing-provisioning-volume-id"),
+					Name:             new("new volume"),
+					Size:             new(int64(20)),
+					Status:           new(stackitclient.VolumeAvailableStatus),
+					AvailabilityZone: "eu01",
+					Source:           &iaas.VolumeSource{Id: "backup-id", Type: string(stackitclient.BackupSource)},
+				}
+
+				iaasClient.EXPECT().GetVolumesByName(gomock.Any(), "new volume").Return([]iaas.Volume{existingVol}, nil)
+				iaasClient.EXPECT().WaitVolumeTargetStatusWithCustomBackoff(gomock.Any(), "existing-provisioning-volume-id", []string{stackitclient.VolumeAvailableStatus}, gomock.Any()).
+					Return(availableVol, nil)
+
+				resp, err := fakeCs.CreateVolume(context.Background(), req)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(resp).NotTo(BeNil())
+				Expect(resp.Volume.VolumeId).To(Equal("existing-provisioning-volume-id"))
+				Expect(resp.Volume.CapacityBytes).To(Equal(util.GIBIBYTE * 20))
+			},
+			Entry("CREATING", stackitclient.VolumeCreatingStatus),
+			Entry("RESTORING-BACKUP", stackitclient.VolumeRestoringBackupStatus),
+			Entry("DOWNLOADING", stackitclient.VolumeDownloadingStatus),
+		)
+
+		It("should return DeadlineExceeded when waiting on an existing provisioning volume hits context deadline", func() {
+			req := &csi.CreateVolumeRequest{
+				Name:               "new volume",
+				VolumeCapabilities: stdVolCaps,
+				CapacityRange:      stdCapRange,
+			}
+
+			ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+			defer cancel()
+
+			iaasClient.EXPECT().GetVolumesByName(gomock.Any(), "new volume").Return([]iaas.Volume{
+				{
+					Id:               new("existing-provisioning-volume-id"),
+					Name:             new("new volume"),
+					Size:             new(int64(20)),
+					Status:           new(stackitclient.VolumeRestoringBackupStatus),
+					AvailabilityZone: "eu01",
+				},
+			}, nil)
+			iaasClient.EXPECT().WaitVolumeTargetStatusWithCustomBackoff(gomock.Any(), "existing-provisioning-volume-id", gomock.Any(), gomock.Any()).
+				Return(nil, fmt.Errorf("timeout: %w", context.DeadlineExceeded))
+
+			_, err := fakeCs.CreateVolume(ctx, req)
+			Expect(err).To(HaveOccurred())
+			Expect(status.Code(err)).To(Equal(codes.DeadlineExceeded))
+		})
+
 		It("should fail if more than one volume with the same name are available", func() {
 			req := &csi.CreateVolumeRequest{
 				Name:               "new volume",
@@ -461,6 +551,34 @@ var _ = Describe("ControllerServer test", Ordered, func() {
 			Expect(err).To(HaveOccurred())
 			Expect(status.Code(err)).To(Equal(codes.Internal))
 			Expect(err.Error()).To(ContainSubstring("failed getting available in time"))
+		})
+
+		It("should return DeadlineExceeded when waiting for the newly created volume exceeds the context deadline", func() {
+			req := &csi.CreateVolumeRequest{
+				Name:               "new volume",
+				VolumeCapabilities: stdVolCaps,
+				CapacityRange:      stdCapRange,
+			}
+
+			ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+			defer cancel()
+
+			iaasClient.EXPECT().GetVolumesByName(gomock.Any(), "new volume").Return([]iaas.Volume{}, nil)
+
+			vol := &iaas.Volume{
+				Id:               new("volume-id"),
+				Name:             new("new volume"),
+				AvailabilityZone: "eu01",
+				Size:             new(int64(20)),
+			}
+
+			iaasClient.EXPECT().CreateVolume(gomock.Any(), gomock.Any()).Return(vol, nil)
+			iaasClient.EXPECT().WaitVolumeTargetStatusWithCustomBackoff(gomock.Any(), vol.GetId(), gomock.Any(), gomock.Any()).
+				Return(nil, fmt.Errorf("timeout: %w", context.DeadlineExceeded))
+
+			_, err := fakeCs.CreateVolume(ctx, req)
+			Expect(err).To(HaveOccurred())
+			Expect(status.Code(err)).To(Equal(codes.DeadlineExceeded))
 		})
 	})
 
