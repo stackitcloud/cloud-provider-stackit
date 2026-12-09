@@ -224,7 +224,7 @@ func (cs *controllerServer) resolveSnapshotOrBackupSource(ctx context.Context, s
 		return nil, false, status.Errorf(codes.Internal, "Failed to retrieve the source snapshot %s: %v", sourceID, err)
 	}
 	if snap.GetStatus() != stackitclient.SnapshotReadyStatus {
-		return nil, false, status.Errorf(codes.Unavailable, "VolumeContentSource Snapshot %s is not yet available. status: %s", sourceID, snap.GetStatus())
+		return nil, false, status.Errorf(codes.Unavailable, "The source Snapshot %s is not yet available. status: %s", sourceID, snap.GetStatus())
 	}
 	if snap.GetAvailabilityZone() != volAvailability {
 		return nil, false, status.Errorf(codes.ResourceExhausted, "Volume must be in the same availability zone as source Snapshot. Got %s Required: %s", volAvailability, snap.GetAvailabilityZone())
