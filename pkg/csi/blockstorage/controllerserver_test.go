@@ -818,6 +818,32 @@ var _ = Describe("ControllerServer test", Ordered, func() {
 			_, err := fakeCs.ControllerUnpublishVolume(context.Background(), req)
 			Expect(err).To(Not(HaveOccurred()))
 		})
+
+		It("should verify the attachment state when IaaS rejects the detach of an already detached volume", func() {
+			req := &csi.ControllerUnpublishVolumeRequest{
+				VolumeId: "fake",
+				NodeId:   "fake",
+			}
+			iaasClient.EXPECT().DetachVolume(gomock.Any(), req.NodeId, req.VolumeId).Return(&oapierror.GenericOpenAPIError{
+				StatusCode: http.StatusBadRequest,
+			})
+			iaasClient.EXPECT().WaitDiskDetached(gomock.Any(), req.NodeId, req.VolumeId).Return(nil)
+			_, err := fakeCs.ControllerUnpublishVolume(context.Background(), req)
+			Expect(err).To(Not(HaveOccurred()))
+		})
+
+		It("should fail when IaaS rejects the detach and the volume stays attached", func() {
+			req := &csi.ControllerUnpublishVolumeRequest{
+				VolumeId: "fake",
+				NodeId:   "fake",
+			}
+			iaasClient.EXPECT().DetachVolume(gomock.Any(), req.NodeId, req.VolumeId).Return(&oapierror.GenericOpenAPIError{
+				StatusCode: http.StatusBadRequest,
+			})
+			iaasClient.EXPECT().WaitDiskDetached(gomock.Any(), req.NodeId, req.VolumeId).Return(fmt.Errorf("timed out"))
+			_, err := fakeCs.ControllerUnpublishVolume(context.Background(), req)
+			Expect(status.Convert(err).Code()).To(Equal(codes.Internal))
+		})
 	})
 	Describe("ControllerGetVolume", func() {
 		It("should get volume successfully", func() {
