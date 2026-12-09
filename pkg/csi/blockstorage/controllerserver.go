@@ -301,7 +301,7 @@ func buildCreateVolumePayload(volName string, volSizeGB int64, volAvailability s
 
 	// A volume created from a content source (backup, snapshot or volume) inherits its
 	// encryption from that source; IaaS sets it. We MUST never send EncryptionParameters
-	// for such a restore. Only a fresh volume (i.e. without a source source) takes encryption parameters.
+	// for such a restore. Only a fresh volume (i.e. without a source) takes encryption parameters.
 	encrypted, err := volParams.parseEncrypted()
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, "parameter encrypted must be of type boolean")
