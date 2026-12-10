@@ -102,6 +102,9 @@ const (
 var (
 	volumeErrorStates          = []string{"ERROR", "ERROR_BACKING-UP", "ERROR_DELETING", "ERROR_RESIZING", "ERROR_RESTORING-BACKUP"}
 	volumeRetryAbleErrorStates = []string{VolumeRetryableKMSErrorStatus}
+	volumeExpandableStates     = []string{VolumeAttachedStatus, VolumeAvailableStatus}
+	volumeResizedStates        = []string{VolumeAvailableStatus, VolumeAttachedStatus}
+	volumeUsableStates         = []string{VolumeAttachedStatus, VolumeInUseStatus}
 )
 
 func IsVolumeInError(status string) bool {
@@ -112,7 +115,17 @@ func IsVolumeRetryAble(status string) bool {
 	return slices.Contains(volumeRetryAbleErrorStates, status)
 }
 
-var volumeResizedStatuses = []string{VolumeAvailableStatus, VolumeAttachedStatus}
+func IsVolumeExpandable(status string) bool {
+	return slices.Contains(volumeExpandableStates, status)
+}
+
+func IsVolumeResized(status string) bool {
+	return slices.Contains(volumeResizedStates, status)
+}
+
+func IsVolumeUsable(volumeStatus string) bool {
+	return slices.Contains(volumeUsableStates, volumeStatus)
+}
 
 var volumeResizeBackoff = wait.Backoff{
 	Duration: 20 * time.Second,
@@ -142,9 +155,6 @@ func WithArea(orgID, areaID string) Option {
 		o.areaID = areaID
 	}
 }
-
-// volumeUsableStatuses are the volume statuses that mark an attachment as usable on the node.
-var volumeUsableStatuses = []string{VolumeAttachedStatus, VolumeInUseStatus}
 
 func NewIaaSClient(region, projectID string, sdkOptions []sdkconfig.ConfigurationOption, clientOpts ...Option) (IaaSClient, error) {
 	apiClient, err := iaas.NewAPIClient(sdkOptions...)
@@ -488,7 +498,7 @@ func (i *iaasClient) ExpandVolume(ctx context.Context, volumeID, volumeStatus st
 // ends, so the caller does not report the resize as successful.
 func (i *iaasClient) WaitVolumeResized(ctx context.Context, volumeID string, sizeGB int64) error {
 	resized := func(v *iaas.Volume) bool {
-		return slices.Contains(volumeResizedStatuses, v.GetStatus()) && v.GetSize() >= sizeGB
+		return IsVolumeResized(v.GetStatus()) && v.GetSize() >= sizeGB
 	}
 	volume, err := i.waitVolume(ctx, volumeID, volumeResizeBackoff, resized)
 	if wait.Interrupted(err) {
@@ -547,7 +557,7 @@ func (i *iaasClient) WaitDiskAttached(ctx context.Context, instanceID, volumeID 
 		if IsVolumeInError(volume.GetStatus()) {
 			return false, fmt.Errorf("volume %s is in error state %s", volumeID, volume.GetStatus())
 		}
-		return volume.GetServerId() == instanceID && slices.Contains(volumeUsableStatuses, volume.GetStatus()), nil
+		return volume.GetServerId() == instanceID && IsVolumeUsable(volume.GetStatus()), nil
 	})
 
 	if wait.Interrupted(err) {
