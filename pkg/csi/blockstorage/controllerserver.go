@@ -203,7 +203,7 @@ func (cs *controllerServer) CreateVolume(ctx context.Context, req *csi.CreateVol
 }
 
 // resolveVolumeSource checks all possible content sources for a new volume (snapshot/backup/other volume)
-// and returns the actually configured source and its encryption state. snapshot/backup are prefered over another volume.
+// and returns the actually configured source and its encryption state. snapshot/backup are preferred over another volume.
 func (cs *controllerServer) resolveVolumeSource(ctx context.Context, content *csi.VolumeContentSource, volAvailability string) (source *iaas.VolumeSource, sourceEncrypted bool, err error) {
 	switch {
 	case content.GetSnapshot() != nil:
@@ -226,21 +226,24 @@ func (cs *controllerServer) resolveSnapshotOrBackupSource(ctx context.Context, s
 		return nil, false, status.Errorf(codes.Internal, "Failed to retrieve the source snapshot %s: %v", sourceID, err)
 	}
 	if snap.GetStatus() != stackitclient.SnapshotReadyStatus {
-		return nil, false, status.Errorf(codes.Unavailable, "The source Snapshot %s is not yet available. status: %s", sourceID, snap.GetStatus())
+		return nil, false, status.Errorf(codes.Unavailable, "The source snapshot %s is not yet available. status: %s", sourceID, snap.GetStatus())
 	}
 	if snap.GetAvailabilityZone() != volAvailability {
-		return nil, false, status.Errorf(codes.ResourceExhausted, "Volume must be in the same availability zone as source Snapshot. Got %s Required: %s", volAvailability, snap.GetAvailabilityZone())
+		return nil, false, status.Errorf(codes.ResourceExhausted, "Volume must be in the same availability zone as source snapshot. Got %s Required: %s", volAvailability, snap.GetAvailabilityZone())
 	}
 	return &iaas.VolumeSource{Id: sourceID, Type: string(stackitclient.SnapshotSource)}, snap.GetEncrypted(), nil
 }
 
 func (cs *controllerServer) resolveBackupSource(ctx context.Context, sourceID string) (source *iaas.VolumeSource, sourceEncrypted bool, err error) {
 	back, err := cs.Instance.GetBackup(ctx, sourceID)
+	if stackiterrors.IsNotFound(err) {
+		return nil, false, status.Errorf(codes.NotFound, "Cannot find the source snapshot or backup with ID %s", sourceID)
+	}
 	if err != nil {
-		return nil, false, status.Errorf(codes.NotFound, "VolumeContentSource Snapshot or Backup with ID %s not found", sourceID)
+		return nil, false, status.Errorf(codes.Internal, "Failed to retrieve the source snapshot or backup with ID %s: %v", sourceID, err)
 	}
 	if back.GetStatus() != stackitclient.BackupReadyStatus {
-		return nil, false, status.Errorf(codes.Unavailable, "VolumeContentSource Backup %s is not yet available. status: %s", sourceID, back.GetStatus())
+		return nil, false, status.Errorf(codes.Unavailable, "The source backup %s is not yet available. status: %s", sourceID, back.GetStatus())
 	}
 	return &iaas.VolumeSource{Id: sourceID, Type: string(stackitclient.BackupSource)}, back.GetEncrypted(), nil
 }
