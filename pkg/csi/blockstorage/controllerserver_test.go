@@ -750,7 +750,7 @@ var _ = Describe("ControllerServer test", Ordered, func() {
 			Expect(err).To(Not(HaveOccurred()))
 		})
 
-		It("should verify the attachment when the attach API reports a conflict", func() {
+		It("should return failed precondition when the attach API reports a conflict", func() {
 			req := &csi.ControllerPublishVolumeRequest{
 				VolumeId:         "fake",
 				NodeId:           "fake",
@@ -759,9 +759,8 @@ var _ = Describe("ControllerServer test", Ordered, func() {
 			iaasClient.EXPECT().AttachVolume(gomock.Any(), req.NodeId, req.VolumeId, gomock.Any()).Return(&oapierror.GenericOpenAPIError{
 				StatusCode: http.StatusConflict,
 			})
-			iaasClient.EXPECT().WaitDiskAttached(gomock.Any(), req.NodeId, req.VolumeId).Return(nil)
 			_, err := fakeCs.ControllerPublishVolume(context.Background(), req)
-			Expect(err).To(Not(HaveOccurred()))
+			Expect(status.Code(err)).To(Equal(codes.FailedPrecondition))
 		})
 
 		It("should return not found when the attach API reports not found", func() {
