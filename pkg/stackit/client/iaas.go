@@ -245,7 +245,7 @@ func (i *iaasClient) WaitSnapshotReady(ctx context.Context, snapshotID string) (
 		Steps:    snapReadySteps,
 	}
 
-	err := wait.ExponentialBackoff(backoff, func() (bool, error) {
+	err := wait.ExponentialBackoffWithContext(ctx, backoff, func(ctx context.Context) (bool, error) {
 		ready, err := i.snapshotIsReady(ctx, snapshotID)
 		if err != nil {
 			return false, err
@@ -520,7 +520,7 @@ func (i *iaasClient) WaitVolumeTargetStatusWithCustomBackoff(ctx context.Context
 
 func (i *iaasClient) waitVolume(ctx context.Context, volumeID string, backoff wait.Backoff, done func(*iaas.Volume) bool) (*iaas.Volume, error) {
 	var lastVolume *iaas.Volume
-	err := wait.ExponentialBackoff(backoff, func() (bool, error) {
+	err := wait.ExponentialBackoffWithContext(ctx, backoff, func(ctx context.Context) (bool, error) {
 		volume, err := i.GetVolume(ctx, volumeID)
 		if err != nil {
 			return false, err
@@ -544,7 +544,7 @@ func (i *iaasClient) WaitDiskAttached(ctx context.Context, instanceID, volumeID 
 		Steps:    diskAttachSteps,
 	}
 
-	err := wait.ExponentialBackoff(backoff, func() (bool, error) {
+	err := wait.ExponentialBackoffWithContext(ctx, backoff, func(ctx context.Context) (bool, error) {
 		volume, err := i.GetVolume(ctx, volumeID)
 		if err != nil {
 			// A volume deleted during the sleep phase must not abort the loop as a
@@ -574,7 +574,7 @@ func (i *iaasClient) WaitDiskDetached(ctx context.Context, instanceID, volumeID 
 		Steps:    diskDetachSteps,
 	}
 
-	err := wait.ExponentialBackoff(backoff, func() (bool, error) {
+	err := wait.ExponentialBackoffWithContext(ctx, backoff, func(ctx context.Context) (bool, error) {
 		volume, err := i.GetVolume(ctx, volumeID)
 		if err != nil {
 			return false, err
