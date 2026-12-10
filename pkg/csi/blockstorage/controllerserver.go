@@ -435,8 +435,9 @@ func (cs *controllerServer) ControllerPublishVolume(ctx context.Context, req *cs
 	case stackiterrors.IsNotFound(err):
 		return nil, status.Errorf(codes.NotFound, "[ControllerPublishVolume] volume %s or server %s not found: %v", volumeID, instanceID, err)
 	case stackiterrors.IsConflict(err):
-		// The attachment already exists. WaitDiskAttached verifies whether the attachment is ours before we report success.
-		klog.V(4).Infof("[ControllerPublishVolume] AttachVolume %s on %s conflicted, verifying attachment state: %v", volumeID, instanceID, err)
+		// A 409 means "volume already attached to a different server".
+		// If the volume is already attached to our own server and in the correct state, we would get a 200.
+		return nil, status.Errorf(codes.FailedPrecondition, "[ControllerPublishVolume] volume %s or server %s is in the wrong state, or the volume is attached to another server: %v", volumeID, instanceID, err)
 	default:
 		klog.Errorf("Failed to AttachVolume: %v", err)
 		return nil, status.Errorf(codes.Internal, "[ControllerPublishVolume] Attach Volume failed with error: %v", err)
