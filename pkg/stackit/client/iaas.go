@@ -547,8 +547,8 @@ func (i *iaasClient) WaitDiskAttached(ctx context.Context, instanceID, volumeID 
 	err := wait.ExponentialBackoffWithContext(ctx, backoff, func(ctx context.Context) (bool, error) {
 		volume, err := i.GetVolume(ctx, volumeID)
 		if err != nil {
-			// A volume deleted during the sleep phase must not abort the loop as a
-			// hard error; ignore the not-found and keep polling until the timeout.
+			// if this is a race condition indicate the volume is deleted
+			// during sleep phase, ignore the error and return attach=false
 			return false, stackiterrors.IgnoreNotFound(err)
 		}
 		if serverID := volume.GetServerId(); serverID != "" && serverID != instanceID {
