@@ -530,7 +530,7 @@ var _ = Describe("ControllerServer test", Ordered, func() {
 					iaasClient.EXPECT().GetSnapshot(gomock.Any(), "backup-id").Return(nil, notFoundError())
 					iaasClient.EXPECT().GetBackup(gomock.Any(), "backup-id").Return(nil, fmt.Errorf("injected error"))
 				},
-				nil, codes.NotFound),
+				nil, codes.Internal),
 			Entry("snapshot not found, backup not yet available", snapshotContentSource("backup-id"),
 				func() {
 					iaasClient.EXPECT().GetSnapshot(gomock.Any(), "backup-id").Return(nil, notFoundError())
