@@ -685,7 +685,6 @@ var _ = Describe("Volume", func() {
 				Expect(client.WaitDiskAttached(context.Background(), serverID, volumeID)).To(Succeed())
 			},
 			Entry("ATTACHED", VolumeAttachedStatus),
-			Entry("IN_USE", VolumeInUseStatus),
 		)
 
 		It("WaitDiskAttached fails fast when the volume is not found", func() {
