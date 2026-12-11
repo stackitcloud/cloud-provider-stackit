@@ -7,7 +7,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/stackitcloud/cloud-provider-stackit/pkg/stackit/stackiterrors"
 	sdkconfig "github.com/stackitcloud/stackit-sdk-go/core/config"
 	iaasalpha "github.com/stackitcloud/stackit-sdk-go/services/iaas/v2alpha1api"
 	iaas "github.com/stackitcloud/stackit-sdk-go/services/iaas/v2api"
@@ -547,9 +546,7 @@ func (i *iaasClient) WaitDiskAttached(ctx context.Context, instanceID, volumeID 
 	err := wait.ExponentialBackoffWithContext(ctx, backoff, func(ctx context.Context) (bool, error) {
 		volume, err := i.GetVolume(ctx, volumeID)
 		if err != nil {
-			// if this is a race condition indicate the volume is deleted
-			// during sleep phase, ignore the error and return attach=false
-			return false, stackiterrors.IgnoreNotFound(err)
+			return false, err
 		}
 		if serverID := volume.GetServerId(); serverID != "" && serverID != instanceID {
 			return false, fmt.Errorf("volume %s is attached to server %s, not %s", volumeID, serverID, instanceID)

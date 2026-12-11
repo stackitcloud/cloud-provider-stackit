@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 
 	mock "github.com/stackitcloud/cloud-provider-stackit/pkg/mock/iaas"
+	"github.com/stackitcloud/cloud-provider-stackit/pkg/stackit/stackiterrors"
 )
 
 var _ = Describe("Server", func() {
@@ -686,6 +687,16 @@ var _ = Describe("Volume", func() {
 			Entry("ATTACHED", VolumeAttachedStatus),
 			Entry("IN_USE", VolumeInUseStatus),
 		)
+
+		It("WaitDiskAttached fails fast when the volume is not found", func() {
+			mockIaaSClient.EXPECT().GetVolume(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return(iaas.ApiGetVolumeRequest{ApiService: mockIaaSClient})
+			mockIaaSClient.EXPECT().GetVolumeExecute(gomock.Any()).
+				Return(nil, &oapiError.GenericOpenAPIError{StatusCode: http.StatusNotFound})
+
+			err := client.WaitDiskAttached(context.Background(), serverID, volumeID)
+			Expect(stackiterrors.IsNotFound(err)).To(BeTrue())
+		})
 
 		It("WaitDiskAttached fails fast when the volume is attached to another server", func() {
 			mockIaaSClient.EXPECT().GetVolume(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
