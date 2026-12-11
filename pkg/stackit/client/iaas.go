@@ -59,7 +59,6 @@ type IaaSClient interface {
 const (
 	VolumeAvailableStatus         = "AVAILABLE"
 	VolumeAttachedStatus          = "ATTACHED"
-	VolumeInUseStatus             = "IN_USE"
 	VolumeErrorStatus             = "ERROR"
 	VolumeRetryableKMSErrorStatus = "ERROR_KMS-ENCRYPTION-PARAMS"
 	diskAttachInitDelay           = 1 * time.Second
@@ -103,7 +102,7 @@ var (
 	volumeRetryAbleErrorStates = []string{VolumeRetryableKMSErrorStatus}
 	volumeExpandableStates     = []string{VolumeAttachedStatus, VolumeAvailableStatus}
 	volumeResizedStates        = []string{VolumeAvailableStatus, VolumeAttachedStatus}
-	volumeUsableStates         = []string{VolumeAttachedStatus, VolumeInUseStatus}
+	volumeUsableStates         = []string{VolumeAttachedStatus} // keep this as slice for symmetry with the other status checks
 )
 
 func IsVolumeInError(status string) bool {
