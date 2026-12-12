@@ -35,7 +35,7 @@ require (
 	k8s.io/cloud-provider v0.36.7
 	k8s.io/component-base v0.36.7
 	k8s.io/klog/v2 v2.140.0
-	k8s.io/mount-utils v0.36.7
+	k8s.io/mount-utils v0.36.8
 	k8s.io/utils v0.0.0-20261209134722-0fdc4ec4e9cd
 	sigs.k8s.io/kubetest2 v0.0.0-20260510045745-558f16b589d1
 	sigs.k8s.io/kustomize/api v0.19.0
