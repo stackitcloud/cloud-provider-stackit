@@ -12,7 +12,6 @@ import (
 	iaasalpha "github.com/stackitcloud/stackit-sdk-go/services/iaas/v2alpha1api"
 	iaas "github.com/stackitcloud/stackit-sdk-go/services/iaas/v2api"
 	"k8s.io/apimachinery/pkg/util/wait"
-	"k8s.io/klog/v2"
 )
 
 type iaasClient struct {
@@ -42,7 +41,7 @@ type IaaSClient interface {
 
 	CreateVolume(ctx context.Context, payload iaas.CreateVolumePayload) (*iaas.Volume, error)
 	DeleteVolume(ctx context.Context, volumeID string) error
-	AttachVolume(ctx context.Context, serverID, volumeID string, payload iaas.AddVolumeToServerPayload) (string, error)
+	AttachVolume(ctx context.Context, serverID, volumeID string, payload iaas.AddVolumeToServerPayload) error
 	DetachVolume(ctx context.Context, serverID, volumeID string) error
 	GetVolume(ctx context.Context, volumeID string) (*iaas.Volume, error)
 	GetVolumesByName(ctx context.Context, volName string) ([]iaas.Volume, error)
@@ -61,6 +60,10 @@ type IaaSClient interface {
 const (
 	VolumeAvailableStatus         = "AVAILABLE"
 	VolumeAttachedStatus          = "ATTACHED"
+	VolumeInUseStatus             = "IN_USE"
+	VolumeCreatingStatus          = "CREATING"
+	VolumeRestoringBackupStatus   = "RESTORING-BACKUP"
+	VolumeDownloadingStatus       = "DOWNLOADING"
 	VolumeErrorStatus             = "ERROR"
 	VolumeRetryableKMSErrorStatus = "ERROR_KMS-ENCRYPTION-PARAMS"
 	diskAttachInitDelay           = 1 * time.Second
@@ -69,6 +72,7 @@ const (
 	diskDetachInitDelay           = 1 * time.Second
 	diskDetachFactor              = 1.2
 	diskDetachSteps               = 13
+	defaultVolumeWaitTimeout      = 10 * time.Minute
 	VolumeDescription             = "Created by STACKIT CSI driver"
 )
 
@@ -102,6 +106,7 @@ const (
 var (
 	volumeErrorStates          = []string{"ERROR", "ERROR_BACKING-UP", "ERROR_DELETING", "ERROR_RESIZING", "ERROR_RESTORING-BACKUP"}
 	volumeRetryAbleErrorStates = []string{VolumeRetryableKMSErrorStatus}
+	volumeProvisioningStates   = []string{VolumeCreatingStatus, VolumeRestoringBackupStatus, VolumeDownloadingStatus}
 )
 
 func IsVolumeInError(status string) bool {
@@ -110,6 +115,10 @@ func IsVolumeInError(status string) bool {
 
 func IsVolumeRetryAble(status string) bool {
 	return slices.Contains(volumeRetryAbleErrorStates, status)
+}
+
+func IsVolumeProvisioning(status string) bool {
+	return slices.Contains(volumeProvisioningStates, status)
 }
 
 var volumeResizedStatuses = []string{VolumeAvailableStatus, VolumeAttachedStatus}
@@ -142,6 +151,9 @@ func WithArea(orgID, areaID string) Option {
 		o.areaID = areaID
 	}
 }
+
+// volumeUsableStatuses are the volume statuses that mark an attachment as usable on the node.
+var volumeUsableStatuses = []string{VolumeAttachedStatus, VolumeInUseStatus}
 
 func NewIaaSClient(region, projectID string, sdkOptions []sdkconfig.ConfigurationOption, clientOpts ...Option) (IaaSClient, error) {
 	apiClient, err := iaas.NewAPIClient(sdkOptions...)
@@ -419,28 +431,16 @@ func (i *iaasClient) DeleteVolume(ctx context.Context, volumeID string) error {
 	return err
 }
 
-func (i *iaasClient) AttachVolume(ctx context.Context, serverID, volumeID string, payload iaas.AddVolumeToServerPayload) (string, error) {
-	volume, err := i.GetVolume(ctx, volumeID)
-	if err != nil {
-		return "", err
-	}
-
-	if volume.ServerId != nil && serverID == *volume.ServerId {
-		klog.V(4).Infof("Disk %s is already attached to instance %s", volumeID, serverID)
-		return *volume.Id, nil
-	}
-
-	_, err = execute(ctx, func(ctx context.Context) (any, error) {
+// AttachVolume attaches a volume to a server. It performs no pre-checks: IaaS
+// validates the request and returns the corresponding error from the create API.
+func (i *iaasClient) AttachVolume(ctx context.Context, serverID, volumeID string, payload iaas.AddVolumeToServerPayload) error {
+	_, err := execute(ctx, func(ctx context.Context) (any, error) {
 		return i.Client.
 			AddVolumeToServer(ctx, i.projectID, i.region, serverID, volumeID).
 			AddVolumeToServerPayload(payload).
 			Execute()
 	})
-	if err != nil {
-		return "", err
-	}
-
-	return volume.GetId(), nil
+	return err
 }
 
 func (i *iaasClient) GetVolume(ctx context.Context, volumeID string) (*iaas.Volume, error) {
@@ -501,6 +501,9 @@ func (i *iaasClient) WaitVolumeResized(ctx context.Context, volumeID string, siz
 	}
 	volume, err := i.waitVolume(ctx, volumeID, volumeResizeBackoff, resized)
 	if wait.Interrupted(err) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return fmt.Errorf("volume %s has size %d GiB after resize, requested %d GiB: the storage backend probably rejected the resize", volumeID, volume.GetSize(), sizeGB)
 	}
 	return err
@@ -512,14 +515,18 @@ func (i *iaasClient) WaitVolumeTargetStatusWithCustomBackoff(ctx context.Context
 	}
 	volume, err := i.waitVolume(ctx, volumeID, backoff, inTargetStatus)
 	if wait.Interrupted(err) {
-		err = fmt.Errorf("timeout on waiting for volume %s status to be in %v", volumeID, tStatus)
+		err = fmt.Errorf("timeout on waiting for volume %s status to be in %v: %w", volumeID, tStatus, err)
 	}
 	return volume, err
 }
 
+// waitVolume polls GetVolume until done returns true, the volume enters an error state, or
+// ctx/backoff stops it. ExponentialBackoffWithContext exits immediately when Cap sets
+// Steps to 0, so capped/stepless waits use DelayFunc().Until to keep polling at Cap until
+// ctx expires, while fixed-step waits (such as WaitVolumeResized) stay bounded by Steps.
 func (i *iaasClient) waitVolume(ctx context.Context, volumeID string, backoff wait.Backoff, done func(*iaas.Volume) bool) (*iaas.Volume, error) {
 	var lastVolume *iaas.Volume
-	err := wait.ExponentialBackoff(backoff, func() (bool, error) {
+	condition := func(ctx context.Context) (bool, error) {
 		volume, err := i.GetVolume(ctx, volumeID)
 		if err != nil {
 			return false, err
@@ -532,7 +539,25 @@ func (i *iaasClient) waitVolume(ctx context.Context, volumeID string, backoff wa
 			return false, fmt.Errorf("volume is in Error State : %s", volume.GetStatus())
 		}
 		return false, nil
-	})
+	}
+
+	if backoff.Cap > 0 || backoff.Steps <= 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, defaultVolumeWaitTimeout)
+			defer cancel()
+		}
+		if backoff.Duration <= 0 {
+			backoff.Duration = time.Second
+		}
+		err := backoff.DelayFunc().Until(ctx, true, true, condition)
+		return lastVolume, err
+	}
+
+	err := wait.ExponentialBackoffWithContext(ctx, backoff, condition)
 	return lastVolume, err
 }
 
@@ -543,14 +568,20 @@ func (i *iaasClient) WaitDiskAttached(ctx context.Context, instanceID, volumeID 
 		Steps:    diskAttachSteps,
 	}
 
-	err := wait.ExponentialBackoff(backoff, func() (bool, error) {
-		attached, err := i.diskIsAttached(ctx, instanceID, volumeID)
-		if err != nil && !stackiterrors.IsNotFound(err) {
-			// if this is a race condition indicate the volume is deleted
-			// during sleep phase, ignore the error and return attach=false
-			return false, err
+	err := wait.ExponentialBackoffWithContext(ctx, backoff, func(ctx context.Context) (bool, error) {
+		volume, err := i.GetVolume(ctx, volumeID)
+		if err != nil {
+			// A volume deleted during the sleep phase must not abort the loop as a
+			// hard error; ignore the not-found and keep polling until the timeout.
+			return false, stackiterrors.IgnoreNotFound(err)
 		}
-		return attached, nil
+		if serverID := volume.GetServerId(); serverID != "" && serverID != instanceID {
+			return false, fmt.Errorf("volume %s is attached to server %s, not %s", volumeID, serverID, instanceID)
+		}
+		if IsVolumeInError(volume.GetStatus()) {
+			return false, fmt.Errorf("volume %s is in error state %s", volumeID, volume.GetStatus())
+		}
+		return volume.GetServerId() == instanceID && slices.Contains(volumeUsableStatuses, volume.GetStatus()), nil
 	})
 
 	if wait.Interrupted(err) {
@@ -567,12 +598,12 @@ func (i *iaasClient) WaitDiskDetached(ctx context.Context, instanceID, volumeID 
 		Steps:    diskDetachSteps,
 	}
 
-	err := wait.ExponentialBackoff(backoff, func() (bool, error) {
-		attached, err := i.diskIsAttached(ctx, instanceID, volumeID)
+	err := wait.ExponentialBackoffWithContext(ctx, backoff, func(ctx context.Context) (bool, error) {
+		volume, err := i.GetVolume(ctx, volumeID)
 		if err != nil {
 			return false, err
 		}
-		return !attached, nil
+		return volume.GetServerId() != instanceID, nil
 	})
 
 	if wait.Interrupted(err) {
@@ -582,50 +613,17 @@ func (i *iaasClient) WaitDiskDetached(ctx context.Context, instanceID, volumeID 
 	return err
 }
 
+// DetachVolume detaches a volume from a server. It performs no pre-checks: IaaS
+// handles the state validation and returns not-found when the attachment is gone.
 func (i *iaasClient) DetachVolume(ctx context.Context, serverID, volumeID string) error {
-	volume, err := i.GetVolume(ctx, volumeID)
-	if err != nil {
-		return err
-	}
-
-	if volume.GetStatus() == VolumeAvailableStatus {
-		klog.V(2).Infof("Volume: %s has been detached from compute: %s ", volume.GetId(), serverID)
-		return nil
-	}
-
-	if volume.GetStatus() != VolumeAttachedStatus && !IsVolumeRetryAble(volume.GetStatus()) {
-		return fmt.Errorf("can not detach volume %s, its status is %s", volume.GetName(), volume.GetStatus())
-	}
-
-	if volServerID, ok := volume.GetServerIdOk(); ok && *volServerID == serverID {
-		_, err := execute(ctx, func(ctx context.Context) (any, error) {
-			err := i.Client.RemoveVolumeFromServer(ctx, i.projectID, i.region, serverID, volumeID).Execute()
-			if err != nil {
-				return nil, fmt.Errorf("failed to detach volume %s from compute %s : %w", volume.GetName(), serverID, err)
-			}
-			return nil, nil
-		})
+	_, err := execute(ctx, func(ctx context.Context) (any, error) {
+		err := i.Client.RemoveVolumeFromServer(ctx, i.projectID, i.region, serverID, volumeID).Execute()
 		if err != nil {
-			return err
+			return nil, fmt.Errorf("failed to detach volume %s from compute %s : %w", volumeID, serverID, err)
 		}
-
-		klog.V(2).Infof("Successfully detached volume: %s from compute: %s", volume.GetId(), serverID)
-	}
-
-	return nil
-}
-
-// diskIsAttached queries if a volume is attached to a compute instance
-func (i *iaasClient) diskIsAttached(ctx context.Context, instanceID, volumeID string) (bool, error) {
-	volume, err := i.GetVolume(ctx, volumeID)
-	if err != nil {
-		return false, err
-	}
-
-	if volume.ServerId != nil && *volume.ServerId == instanceID {
-		return true, nil
-	}
-	return false, nil
+		return nil, nil
+	})
+	return err
 }
 
 // diskIsUsed returns true whether a disk is attached to any node
