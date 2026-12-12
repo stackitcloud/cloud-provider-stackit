@@ -12,6 +12,7 @@
   - [Topology Support](#topology-support)
   - [Volume Encryption](#volume-encryption)
   - [Volume Snapshots](#volume-snapshots)
+  - [Restore and Clone Volumes](#restore-and-clone-volumes)
   - [Volume Expansion](#volume-expansion)
 
 ## Overview
@@ -107,13 +108,19 @@ storageClass:
 
 ### Volume Encryption
 
-The driver supports volume encryption with the following parameters:
+The driver can create encrypted volumes. Use these StorageClass parameters:
 
-- `encrypted`: Boolean to enable encryption
-- `kmsKeyID`: KMS key ID for encryption
-- `kmsKeyringID`: KMS keyring ID
-- `kmsKeyVersion`: KMS key version
-- `kmsServiceAccount`: KMS service account
+| Parameter | Required | Description |
+|-----------|----------|-------------|
+| `encrypted` | No | `"true"` or `"false"`. If you do not set it, the driver uses `"false"`. |
+| `type` | If `encrypted` is `"true"` | The performance class of the volume. |
+| `kmsKeyID` | If `encrypted` is `"true"` | The ID of the KMS key. |
+| `kmsKeyringID` | If `encrypted` is `"true"` | The ID of the KMS keyring. |
+| `kmsKeyVersion` | If `encrypted` is `"true"` | The version of the KMS key. The value must be an integer. |
+| `kmsServiceAccount` | If `encrypted` is `"true"` | The service account that can use the KMS key. |
+| `kmsProjectID` | No | The ID of the project that contains the KMS key. Set it only if the KMS key is in a different project than the volume. |
+
+If a parameter is missing or not correct, the driver does not create the volume. The PVC stays in the `Pending` phase and gets a `ProvisioningFailed` event with the error message.
 
 Example StorageClass with encryption:
 
@@ -131,6 +138,23 @@ parameters:
   kmsKeyVersion: "1"
   kmsServiceAccount: "your-service-account"
 ```
+
+#### Encryption of restored and cloned volumes
+
+You can create a volume from a snapshot, a backup, or a different volume (the source). 
+
+**The new volume always gets the encryption of the source. The driver does not send the KMS parameters for this volume, and it does not examine them.**
+
+The `encrypted` parameter of the StorageClass must agree with the source:
+
+| Source | `encrypted` in the StorageClass | Result |
+|--------|---------------------------------|--------|
+| Encrypted | `"true"` | The driver creates the volume. |
+| Encrypted | `"false"` or not set | The driver does not create the volume. |
+| Not encrypted | `"false"` or not set | The driver creates the volume. |
+| Not encrypted | `"true"` | The driver does not create the volume. |
+
+If the values do not agree, the PVC stays in the `Pending` phase. The PVC gets a `ProvisioningFailed` event with the message `parameter encrypted must be <true|false> because the new volume inherits the encryption configuration of the given source`. To correct this, use a StorageClass with the correct `encrypted` value. For example, use the StorageClass of the source volume.
 
 ### Volume Snapshots
 
@@ -165,6 +189,16 @@ parameters:
     This creates a full, independent copy of the volume's data in a **separate repository**.
     - **Best for:** True disaster recovery and long-term data protection.
     - **Note:** This operation is slower as it copies all data to a different location.
+
+### Restore and Clone Volumes
+
+To restore a volume, set a `VolumeSnapshot` as `dataSource` of the PVC. To clone a volume, set a PVC as `dataSource` of the PVC.
+
+- **Snapshot or backup:** Kubernetes does not know if a `VolumeSnapshot` is a snapshot or a backup. The driver first looks for a snapshot with the ID. If no snapshot has this ID, the driver looks for a backup.
+- **Status:** The snapshot or backup must be available. If it is not available, the driver does not create the volume. Kubernetes tries again later.
+- **Availability zone:** A snapshot or a source volume must be in the same availability zone as the new volume. The driver does not examine the availability zone of a backup.
+- **Performance class:** For a snapshot or a source volume, the driver ignores the `type` parameter of the StorageClass. For a backup, the driver uses the `type` parameter.
+- **Encryption:** Refer to [Encryption of restored and cloned volumes](#encryption-of-restored-and-cloned-volumes).
 
 ### Volume Expansion
 
