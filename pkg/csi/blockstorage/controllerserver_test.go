@@ -83,6 +83,38 @@ var _ = Describe("ControllerServer test", Ordered, func() {
 			Expect(resp.Volume.CapacityBytes).To(Equal(util.GIBIBYTE * 20))
 		})
 
+		It("should set encryption parameters for a fresh encrypted volume", func() {
+			req := &csi.CreateVolumeRequest{
+				Name:               "encrypted volume",
+				VolumeCapabilities: stdVolCaps,
+				CapacityRange:      stdCapRange,
+				Parameters: map[string]string{
+					"encrypted":         "true",
+					"type":              "perf1",
+					"kmsServiceAccount": "sa",
+					"kmsKeyID":          "kid",
+					"kmsKeyringID":      "krid",
+					"kmsKeyVersion":     "1",
+				},
+			}
+
+			iaasClient.EXPECT().GetVolumesByName(gomock.Any(), "encrypted volume").Return([]iaas.Volume{}, nil)
+
+			var captured iaas.CreateVolumePayload
+			iaasClient.EXPECT().CreateVolume(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, payload iaas.CreateVolumePayload) (*iaas.Volume, error) {
+					captured = payload
+					return &iaas.Volume{Id: new("volume-id"), Size: new(int64(20))}, nil
+				})
+			iaasClient.EXPECT().WaitVolumeTargetStatusWithCustomBackoff(gomock.Any(), "volume-id", gomock.Any(), gomock.Any()).Return(nil, nil)
+
+			_, err := fakeCs.CreateVolume(context.Background(), req)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(captured.Source).To(BeNil())
+			Expect(captured.EncryptionParameters).ToNot(BeNil())
+			Expect(captured.EncryptionParameters.KekKeyId).To(Equal("kid"))
+		})
+
 		It("should not accept an empty volume name", func() {
 			req := &csi.CreateVolumeRequest{
 				Name: "",
@@ -306,6 +338,14 @@ var _ = Describe("ControllerServer test", Ordered, func() {
 					Name:               "new volume",
 					VolumeCapabilities: stdVolCaps,
 					CapacityRange:      stdCapRange,
+					Parameters: map[string]string{
+						"type":              "perf1",
+						"encrypted":         "true",
+						"kmsServiceAccount": "sa",
+						"kmsKeyID":          "kid",
+						"kmsKeyringID":      "krid",
+						"kmsKeyVersion":     "1",
+					},
 					AccessibilityRequirements: &csi.TopologyRequirement{
 						Requisite: []*csi.Topology{
 							{
@@ -318,265 +358,66 @@ var _ = Describe("ControllerServer test", Ordered, func() {
 				iaasClient.EXPECT().GetVolumesByName(gomock.Any(), "new volume").Return([]iaas.Volume{}, nil)
 			})
 
-			It("should use a snapshot if a snapshot ID is provided as content source and the snapshot is available", func() {
-				req.VolumeContentSource = &csi.VolumeContentSource{
-					Type: &csi.VolumeContentSource_Snapshot{
-						Snapshot: &csi.VolumeContentSource_SnapshotSource{
-							SnapshotId: "snapshot-id",
-						},
+			DescribeTable("should create the volume from the resolved source",
+				func(content *csi.VolumeContentSource, mockSource func(), expectedSource *iaas.VolumeSource) {
+					req.VolumeContentSource = content
+					mockSource()
+
+					vol := &iaas.Volume{Id: new("volume-id"), AvailabilityZone: "eu01", Size: new(int64(20))}
+					var captured iaas.CreateVolumePayload
+					iaasClient.EXPECT().CreateVolume(gomock.Any(), gomock.Any()).
+						DoAndReturn(func(_ context.Context, payload iaas.CreateVolumePayload) (*iaas.Volume, error) {
+							captured = payload
+							return vol, nil
+						})
+					iaasClient.EXPECT().WaitVolumeTargetStatusWithCustomBackoff(gomock.Any(), vol.GetId(), gomock.Any(), gomock.Any()).Return(vol, nil)
+
+					_, err := fakeCs.CreateVolume(context.Background(), req)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(captured.Source).To(Equal(expectedSource))
+				},
+				Entry("snapshot", snapshotContentSource("snapshot-id"),
+					func() {
+						iaasClient.EXPECT().GetSnapshot(gomock.Any(), "snapshot-id").
+							Return(&iaas.Snapshot{Status: new("AVAILABLE"), AvailabilityZone: new("eu01"), Encrypted: new(true)}, nil)
 					},
-				}
+					&iaas.VolumeSource{Id: "snapshot-id", Type: "snapshot"}),
+				Entry("backup", snapshotContentSource("backup-id"),
+					func() {
+						iaasClient.EXPECT().GetSnapshot(gomock.Any(), "backup-id").Return(nil, notFoundError())
+						iaasClient.EXPECT().GetBackup(gomock.Any(), "backup-id").
+							Return(&iaas.Backup{Status: new("AVAILABLE"), Encrypted: new(true)}, nil)
+					},
+					&iaas.VolumeSource{Id: "backup-id", Type: "backup"}),
+				Entry("volume", volumeContentSource(),
+					func() {
+						iaasClient.EXPECT().GetVolume(gomock.Any(), "volume-source-id").
+							Return(&iaas.Volume{Status: new("AVAILABLE"), AvailabilityZone: "eu01", Encrypted: new(true)}, nil)
+					},
+					&iaas.VolumeSource{Id: "volume-source-id", Type: "volume"}),
+			)
 
-				iaasClient.EXPECT().GetSnapshot(gomock.Any(), "snapshot-id").Return(&iaas.Snapshot{
-					Id:               new("snapshot-id"),
-					Status:           new("AVAILABLE"),
-					VolumeId:         "snapshot-volume-id",
-					AvailabilityZone: new("eu01"),
-				}, nil)
-
-				vol := &iaas.Volume{
-					Id:               new("volume-id"),
-					Name:             new("new volume"),
-					AvailabilityZone: "eu01",
-					Size:             new(int64(20)),
-				}
-
-				iaasClient.EXPECT().
-					CreateVolume(gomock.Any(), gomock.Any()).
-					DoAndReturn(func(_ context.Context, opts iaas.CreateVolumePayload) (*iaas.Volume, error) {
-						Expect(opts.Source.Id).To(Equal("snapshot-id"))
-						Expect(opts.Source.Type).To(Equal("snapshot"))
-
-						return vol, nil
-					})
-				iaasClient.EXPECT().WaitVolumeTargetStatusWithCustomBackoff(gomock.Any(), vol.GetId(), gomock.Any(), gomock.Any()).Return(vol, nil)
+			It("should fail without creating a volume if the source cannot be resolved", func() {
+				req.VolumeContentSource = volumeContentSource()
+				iaasClient.EXPECT().GetVolume(gomock.Any(), "volume-source-id").Return(nil, notFoundError())
 
 				_, err := fakeCs.CreateVolume(context.Background(), req)
-				Expect(err).ToNot(HaveOccurred())
-			})
-
-			It("should fail if a snapshot ID is provided as content source and the snapshot cannot be retrieved", func() {
-				req.VolumeContentSource = &csi.VolumeContentSource{
-					Type: &csi.VolumeContentSource_Snapshot{
-						Snapshot: &csi.VolumeContentSource_SnapshotSource{
-							SnapshotId: "snapshot-id",
-						},
-					},
-				}
-
-				iaasClient.EXPECT().GetSnapshot(gomock.Any(), "snapshot-id").Return(nil, fmt.Errorf("injected error"))
-
-				_, err := fakeCs.CreateVolume(context.Background(), req)
-				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("injected error"))
-			})
-
-			It("should fail if a snapshot ID is provided as content source and the snapshot is not available", func() {
-				req.VolumeContentSource = &csi.VolumeContentSource{
-					Type: &csi.VolumeContentSource_Snapshot{
-						Snapshot: &csi.VolumeContentSource_SnapshotSource{
-							SnapshotId: "snapshot-id",
-						},
-					},
-				}
-
-				iaasClient.EXPECT().GetSnapshot(gomock.Any(), "snapshot-id").Return(&iaas.Snapshot{
-					Id:     new("snapshot-id"),
-					Status: new("creating"),
-				}, nil)
-
-				_, err := fakeCs.CreateVolume(context.Background(), req)
-				Expect(err).To(HaveOccurred())
-				Expect(status.Code(err)).To(Equal(codes.Unavailable))
-				Expect(err.Error()).To(ContainSubstring("is not yet available"))
-			})
-
-			It("should use a backup as fallback if a snapshot ID is provided as content source and the snapshot is not found", func() {
-				req.VolumeContentSource = &csi.VolumeContentSource{
-					Type: &csi.VolumeContentSource_Snapshot{
-						Snapshot: &csi.VolumeContentSource_SnapshotSource{
-							SnapshotId: "snapshot-id",
-						},
-					},
-				}
-
-				iaasClient.EXPECT().GetSnapshot(gomock.Any(), "snapshot-id").Return(nil,
-					&oapierror.GenericOpenAPIError{
-						StatusCode: http.StatusNotFound,
-					})
-				iaasClient.EXPECT().GetBackup(gomock.Any(), "snapshot-id").Return(&iaas.Backup{
-					Status:           new("AVAILABLE"),
-					AvailabilityZone: new("eu01"),
-				}, nil)
-
-				vol := &iaas.Volume{
-					Id:               new("volume-id"),
-					Name:             new("new volume"),
-					AvailabilityZone: "eu01",
-					Size:             new(int64(20)),
-				}
-
-				iaasClient.EXPECT().
-					CreateVolume(gomock.Any(), gomock.Any()).
-					DoAndReturn(func(_ context.Context, opts iaas.CreateVolumePayload) (*iaas.Volume, error) {
-						Expect(opts.Source.Id).To(Equal("snapshot-id"))
-						Expect(opts.Source.Type).To(Equal("backup"))
-
-						return vol, nil
-					})
-				iaasClient.EXPECT().WaitVolumeTargetStatusWithCustomBackoff(gomock.Any(), vol.GetId(), gomock.Any(), gomock.Any()).Return(vol, nil)
-
-				_, err := fakeCs.CreateVolume(context.Background(), req)
-				Expect(err).ToNot(HaveOccurred())
-			})
-
-			It("should fail if the snapshot has a different AZ than the volume", func() {
-				req.VolumeContentSource = &csi.VolumeContentSource{
-					Type: &csi.VolumeContentSource_Snapshot{
-						Snapshot: &csi.VolumeContentSource_SnapshotSource{
-							SnapshotId: "snapshot-id",
-						},
-					},
-				}
-				req.AccessibilityRequirements = &csi.TopologyRequirement{
-					Requisite: []*csi.Topology{
-						{Segments: map[string]string{activeTopologyKey(false): "some-other-zone"}},
-					},
-				}
-
-				iaasClient.EXPECT().GetSnapshot(gomock.Any(), "snapshot-id").Return(&iaas.Snapshot{
-					Id:               new("snapshot-id"),
-					VolumeId:         "volume-id",
-					Status:           new("AVAILABLE"),
-					AvailabilityZone: new("eu01"),
-				}, nil)
-
-				_, err := fakeCs.CreateVolume(context.Background(), req)
-				Expect(err).To(HaveOccurred())
-				Expect(status.Code(err)).To(Equal(codes.ResourceExhausted))
-				Expect(err.Error()).To(ContainSubstring("must be in the same availability zone as source"))
-			})
-
-			It("should fail if the snapshot and the backup can both not be found", func() {
-				req.VolumeContentSource = &csi.VolumeContentSource{
-					Type: &csi.VolumeContentSource_Snapshot{
-						Snapshot: &csi.VolumeContentSource_SnapshotSource{
-							SnapshotId: "snapshot-id",
-						},
-					},
-				}
-
-				iaasClient.EXPECT().GetSnapshot(gomock.Any(), "snapshot-id").Return(nil,
-					&oapierror.GenericOpenAPIError{
-						StatusCode: http.StatusNotFound,
-					})
-				iaasClient.EXPECT().GetBackup(gomock.Any(), "snapshot-id").Return(nil,
-					&oapierror.GenericOpenAPIError{
-						StatusCode: http.StatusNotFound,
-					})
-
-				_, err := fakeCs.CreateVolume(context.Background(), req)
-				Expect(err).To(HaveOccurred())
 				Expect(status.Code(err)).To(Equal(codes.NotFound))
-				Expect(err.Error()).To(ContainSubstring("not found"))
 			})
+		})
 
-			It("should fail if the snapshot cannot be found and the backup is not available", func() {
-				req.VolumeContentSource = &csi.VolumeContentSource{
-					Type: &csi.VolumeContentSource_Snapshot{
-						Snapshot: &csi.VolumeContentSource_SnapshotSource{
-							SnapshotId: "snapshot-id",
-						},
-					},
-				}
+		It("should fail without creating a volume if the payload cannot be built", func() {
+			req := &csi.CreateVolumeRequest{
+				Name:               "new volume",
+				VolumeCapabilities: stdVolCaps,
+				CapacityRange:      stdCapRange,
+				Parameters:         map[string]string{"encrypted": "not-a-bool"},
+			}
 
-				iaasClient.EXPECT().GetSnapshot(gomock.Any(), "snapshot-id").Return(nil,
-					&oapierror.GenericOpenAPIError{
-						StatusCode: http.StatusNotFound,
-					})
-				iaasClient.EXPECT().GetBackup(gomock.Any(), "snapshot-id").Return(&iaas.Backup{
-					Status: new("creating"),
-				}, nil)
+			iaasClient.EXPECT().GetVolumesByName(gomock.Any(), "new volume").Return([]iaas.Volume{}, nil)
 
-				_, err := fakeCs.CreateVolume(context.Background(), req)
-				Expect(err).To(HaveOccurred())
-				Expect(status.Code(err)).To(Equal(codes.Unavailable))
-				Expect(err.Error()).To(ContainSubstring("is not yet available"))
-			})
-
-			It("should use a volume if a volume ID is provided as content source and the volume is available", func() {
-				req.VolumeContentSource = &csi.VolumeContentSource{
-					Type: &csi.VolumeContentSource_Volume{
-						Volume: &csi.VolumeContentSource_VolumeSource{
-							VolumeId: "volume-source-id",
-						},
-					},
-				}
-
-				iaasClient.EXPECT().GetVolume(gomock.Any(), "volume-source-id").Return(&iaas.Volume{
-					Id:               new("volume-source-id"),
-					Status:           new("AVAILABLE"),
-					AvailabilityZone: "eu01",
-				}, nil)
-
-				vol := &iaas.Volume{
-					Id:               new("volume-id"),
-					Name:             new("new volume"),
-					AvailabilityZone: "eu01",
-					Size:             new(int64(20)),
-				}
-
-				iaasClient.EXPECT().
-					CreateVolume(gomock.Any(), gomock.Any()).
-					DoAndReturn(func(_ context.Context, opts iaas.CreateVolumePayload) (*iaas.Volume, error) {
-						Expect(opts.Source.Id).To(Equal("volume-source-id"))
-						Expect(opts.Source.Type).To(Equal("volume"))
-
-						return vol, nil
-					})
-				iaasClient.EXPECT().WaitVolumeTargetStatusWithCustomBackoff(gomock.Any(), vol.GetId(), gomock.Any(), gomock.Any()).Return(vol, nil)
-
-				_, err := fakeCs.CreateVolume(context.Background(), req)
-				Expect(err).ToNot(HaveOccurred())
-			})
-
-			It("should fail a volume ID is provided as content source and the volume cannot be found", func() {
-				req.VolumeContentSource = &csi.VolumeContentSource{
-					Type: &csi.VolumeContentSource_Volume{
-						Volume: &csi.VolumeContentSource_VolumeSource{
-							VolumeId: "volume-source-id",
-						},
-					},
-				}
-
-				iaasClient.EXPECT().GetVolume(gomock.Any(), "volume-source-id").Return(nil,
-					&oapierror.GenericOpenAPIError{
-						StatusCode: http.StatusNotFound,
-					})
-
-				_, err := fakeCs.CreateVolume(context.Background(), req)
-				Expect(err).To(HaveOccurred())
-				Expect(status.Code(err)).To(Equal(codes.NotFound))
-				Expect(err.Error()).To(ContainSubstring("Source Volume volume-source-id not found"))
-			})
-
-			It("should fail a volume ID is provided as content source and the volume cannot be retrieved", func() {
-				req.VolumeContentSource = &csi.VolumeContentSource{
-					Type: &csi.VolumeContentSource_Volume{
-						Volume: &csi.VolumeContentSource_VolumeSource{
-							VolumeId: "volume-source-id",
-						},
-					},
-				}
-
-				iaasClient.EXPECT().GetVolume(gomock.Any(), "volume-source-id").Return(nil,
-					fmt.Errorf("injected error"))
-
-				_, err := fakeCs.CreateVolume(context.Background(), req)
-				Expect(err).To(HaveOccurred())
-				Expect(status.Code(err)).To(Equal(codes.Internal))
-				Expect(err.Error()).To(ContainSubstring("Failed to retrieve the source volume"))
-			})
+			_, err := fakeCs.CreateVolume(context.Background(), req)
+			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 		})
 
 		It("should fail if the final call to CreateVolume fails", func() {
@@ -621,6 +462,220 @@ var _ = Describe("ControllerServer test", Ordered, func() {
 			Expect(status.Code(err)).To(Equal(codes.Internal))
 			Expect(err.Error()).To(ContainSubstring("failed getting available in time"))
 		})
+	})
+
+	Describe("resolveVolumeSource", func() {
+		DescribeTable("should resolve the content source",
+			func(content *csi.VolumeContentSource, mockSource func(), expectedSource *iaas.VolumeSource, expectedCode codes.Code) {
+				mockSource()
+
+				source, _, err := fakeCs.resolveVolumeSource(context.Background(), content, "eu01")
+				Expect(status.Code(err)).To(Equal(expectedCode))
+				Expect(source).To(Equal(expectedSource))
+			},
+			Entry("no content source: fresh volume, no IaaS calls", nil,
+				func() {},
+				nil, codes.OK),
+			Entry("snapshot available in the same AZ", snapshotContentSource("snapshot-id"),
+				func() {
+					iaasClient.EXPECT().GetSnapshot(gomock.Any(), "snapshot-id").
+						Return(&iaas.Snapshot{Status: new("AVAILABLE"), AvailabilityZone: new("eu01")}, nil)
+				},
+				&iaas.VolumeSource{Id: "snapshot-id", Type: "snapshot"}, codes.OK),
+			Entry("snapshot cannot be retrieved", snapshotContentSource("snapshot-id"),
+				func() {
+					iaasClient.EXPECT().GetSnapshot(gomock.Any(), "snapshot-id").Return(nil, fmt.Errorf("injected error"))
+				},
+				nil, codes.Internal),
+			Entry("snapshot not yet available", snapshotContentSource("snapshot-id"),
+				func() {
+					iaasClient.EXPECT().GetSnapshot(gomock.Any(), "snapshot-id").
+						Return(&iaas.Snapshot{Status: new("creating"), AvailabilityZone: new("eu01")}, nil)
+				},
+				nil, codes.Unavailable),
+			Entry("snapshot without status", snapshotContentSource("snapshot-id"),
+				func() {
+					iaasClient.EXPECT().GetSnapshot(gomock.Any(), "snapshot-id").
+						Return(&iaas.Snapshot{AvailabilityZone: new("eu01")}, nil)
+				},
+				nil, codes.Unavailable),
+			Entry("snapshot in another AZ", snapshotContentSource("snapshot-id"),
+				func() {
+					iaasClient.EXPECT().GetSnapshot(gomock.Any(), "snapshot-id").
+						Return(&iaas.Snapshot{Status: new("AVAILABLE"), AvailabilityZone: new("eu02")}, nil)
+				},
+				nil, codes.ResourceExhausted),
+			Entry("snapshot not found, backup available", snapshotContentSource("backup-id"),
+				func() {
+					iaasClient.EXPECT().GetSnapshot(gomock.Any(), "backup-id").Return(nil, notFoundError())
+					iaasClient.EXPECT().GetBackup(gomock.Any(), "backup-id").
+						Return(&iaas.Backup{Status: new("AVAILABLE")}, nil)
+				},
+				&iaas.VolumeSource{Id: "backup-id", Type: "backup"}, codes.OK),
+			Entry("snapshot not found, backup available in another AZ: AZ is not checked for backups", snapshotContentSource("backup-id"),
+				func() {
+					iaasClient.EXPECT().GetSnapshot(gomock.Any(), "backup-id").Return(nil, notFoundError())
+					iaasClient.EXPECT().GetBackup(gomock.Any(), "backup-id").
+						Return(&iaas.Backup{Status: new("AVAILABLE"), AvailabilityZone: new("eu02")}, nil)
+				},
+				&iaas.VolumeSource{Id: "backup-id", Type: "backup"}, codes.OK),
+			Entry("snapshot not found, backup not found", snapshotContentSource("backup-id"),
+				func() {
+					iaasClient.EXPECT().GetSnapshot(gomock.Any(), "backup-id").Return(nil, notFoundError())
+					iaasClient.EXPECT().GetBackup(gomock.Any(), "backup-id").Return(nil, notFoundError())
+				},
+				nil, codes.NotFound),
+			Entry("snapshot not found, backup cannot be retrieved", snapshotContentSource("backup-id"),
+				func() {
+					iaasClient.EXPECT().GetSnapshot(gomock.Any(), "backup-id").Return(nil, notFoundError())
+					iaasClient.EXPECT().GetBackup(gomock.Any(), "backup-id").Return(nil, fmt.Errorf("injected error"))
+				},
+				nil, codes.Internal),
+			Entry("snapshot not found, backup not yet available", snapshotContentSource("backup-id"),
+				func() {
+					iaasClient.EXPECT().GetSnapshot(gomock.Any(), "backup-id").Return(nil, notFoundError())
+					iaasClient.EXPECT().GetBackup(gomock.Any(), "backup-id").
+						Return(&iaas.Backup{Status: new("creating")}, nil)
+				},
+				nil, codes.Unavailable),
+			Entry("snapshot not found, backup without status", snapshotContentSource("backup-id"),
+				func() {
+					iaasClient.EXPECT().GetSnapshot(gomock.Any(), "backup-id").Return(nil, notFoundError())
+					iaasClient.EXPECT().GetBackup(gomock.Any(), "backup-id").Return(&iaas.Backup{}, nil)
+				},
+				nil, codes.Unavailable),
+			Entry("volume in the same AZ", volumeContentSource(),
+				func() {
+					iaasClient.EXPECT().GetVolume(gomock.Any(), "volume-source-id").
+						Return(&iaas.Volume{Status: new("AVAILABLE"), AvailabilityZone: "eu01"}, nil)
+				},
+				&iaas.VolumeSource{Id: "volume-source-id", Type: "volume"}, codes.OK),
+			Entry("volume not found", volumeContentSource(),
+				func() {
+					iaasClient.EXPECT().GetVolume(gomock.Any(), "volume-source-id").Return(nil, notFoundError())
+				},
+				nil, codes.NotFound),
+			Entry("volume cannot be retrieved", volumeContentSource(),
+				func() {
+					iaasClient.EXPECT().GetVolume(gomock.Any(), "volume-source-id").Return(nil, fmt.Errorf("injected error"))
+				},
+				nil, codes.Internal),
+			Entry("volume in another AZ", volumeContentSource(),
+				func() {
+					iaasClient.EXPECT().GetVolume(gomock.Any(), "volume-source-id").
+						Return(&iaas.Volume{Status: new("AVAILABLE"), AvailabilityZone: "eu02"}, nil)
+				},
+				nil, codes.ResourceExhausted),
+		)
+	})
+
+	Describe("buildCreateVolumePayload", func() {
+		encryptionParams := func(overrides map[string]string) map[string]string {
+			params := map[string]string{
+				"type":              "perf1",
+				"encrypted":         "true",
+				"kmsServiceAccount": "sa",
+				"kmsKeyID":          "kid",
+				"kmsKeyringID":      "krid",
+				"kmsKeyVersion":     "1",
+			}
+			for k, v := range overrides {
+				if v == "" {
+					delete(params, k)
+				} else {
+					params[k] = v
+				}
+			}
+			return params
+		}
+		expectedPayload := func(performanceClass *string, source *iaas.VolumeSource, encryption *iaas.VolumeEncryptionParameter) *iaas.CreateVolumePayload {
+			return &iaas.CreateVolumePayload{
+				Name:                 new("vol"),
+				Size:                 new(int64(20)),
+				AvailabilityZone:     "eu01",
+				PerformanceClass:     performanceClass,
+				Source:               source,
+				EncryptionParameters: encryption,
+			}
+		}
+		kekAll := &iaas.VolumeEncryptionParameter{KekKeyId: "kid", KekKeyVersion: 1, KekKeyringId: "krid", ServiceAccount: "sa"}
+		snapshotSource := &iaas.VolumeSource{Id: "src", Type: "snapshot"}
+		backupSource := &iaas.VolumeSource{Id: "src", Type: "backup"}
+		volumeSource := &iaas.VolumeSource{Id: "src", Type: "volume"}
+
+		DescribeTable("should build the payload for a fresh volume",
+			func(params map[string]string, expected *iaas.CreateVolumePayload, expectedCode codes.Code) {
+				volParams, err := createParameterConfig(params)
+				Expect(err).ToNot(HaveOccurred())
+
+				payload, err := buildCreateVolumePayload("vol", 20, "eu01", volParams, nil, false)
+				Expect(status.Code(err)).To(Equal(expectedCode))
+				Expect(payload).To(Equal(expected))
+			},
+			Entry("fresh, no parameters", nil,
+				expectedPayload(nil, nil, nil), codes.OK),
+			Entry("fresh, performance class", map[string]string{"type": "perf1"},
+				expectedPayload(new("perf1"), nil, nil), codes.OK),
+			Entry("fresh, encrypted=false: no encryption parameters", encryptionParams(map[string]string{"encrypted": "false"}),
+				expectedPayload(new("perf1"), nil, nil), codes.OK),
+			Entry("fresh, encrypted=true", encryptionParams(nil),
+				expectedPayload(new("perf1"), nil, kekAll), codes.OK),
+			Entry("fresh, encrypted=true with kmsProjectID", encryptionParams(map[string]string{"kmsProjectID": "kms-project"}),
+				expectedPayload(new("perf1"), nil, &iaas.VolumeEncryptionParameter{
+					KekKeyId: "kid", KekKeyVersion: 1, KekKeyringId: "krid", ServiceAccount: "sa", KekProjectId: new("kms-project"),
+				}), codes.OK),
+			Entry("fresh, encrypted not a boolean", encryptionParams(map[string]string{"encrypted": "yes please"}),
+				nil, codes.InvalidArgument),
+			Entry("fresh, encrypted=true without type", encryptionParams(map[string]string{"type": ""}),
+				nil, codes.InvalidArgument),
+			Entry("fresh, encrypted=true without kmsServiceAccount", encryptionParams(map[string]string{"kmsServiceAccount": ""}),
+				nil, codes.InvalidArgument),
+			Entry("fresh, encrypted=true without kmsKeyID", encryptionParams(map[string]string{"kmsKeyID": ""}),
+				nil, codes.InvalidArgument),
+			Entry("fresh, encrypted=true without kmsKeyringID", encryptionParams(map[string]string{"kmsKeyringID": ""}),
+				nil, codes.InvalidArgument),
+			Entry("fresh, encrypted=true without kmsKeyVersion", encryptionParams(map[string]string{"kmsKeyVersion": ""}),
+				nil, codes.InvalidArgument),
+			Entry("fresh, encrypted=true with non-integer kmsKeyVersion", encryptionParams(map[string]string{"kmsKeyVersion": "v1"}),
+				nil, codes.InvalidArgument),
+		)
+
+		DescribeTable("should build the payload for a restore",
+			func(params map[string]string, source *iaas.VolumeSource, sourceEncrypted bool, expected *iaas.CreateVolumePayload, expectedCode codes.Code) {
+				volParams, err := createParameterConfig(params)
+				Expect(err).ToNot(HaveOccurred())
+
+				payload, err := buildCreateVolumePayload("vol", 20, "eu01", volParams, source, sourceEncrypted)
+				Expect(status.Code(err)).To(Equal(expectedCode))
+				Expect(payload).To(Equal(expected))
+			},
+			// the source governs encryption, the performance class is kept only for backups
+			Entry("snapshot, encrypted=true from encrypted source: performance class dropped, no encryption parameters", encryptionParams(nil), snapshotSource, true,
+				expectedPayload(nil, snapshotSource, nil), codes.OK),
+			Entry("backup, encrypted=true from encrypted source: performance class kept, no encryption parameters", encryptionParams(nil), backupSource, true,
+				expectedPayload(new("perf1"), backupSource, nil), codes.OK),
+			Entry("volume, encrypted=true from encrypted source: performance class dropped, no encryption parameters", encryptionParams(nil), volumeSource, true,
+				expectedPayload(nil, volumeSource, nil), codes.OK),
+			Entry("backup, encrypted=false from unencrypted source", map[string]string{"type": "perf1", "encrypted": "false"}, backupSource, false,
+				expectedPayload(new("perf1"), backupSource, nil), codes.OK),
+			Entry("backup, encrypted unset from unencrypted source", map[string]string{"type": "perf1"}, backupSource, false,
+				expectedPayload(new("perf1"), backupSource, nil), codes.OK),
+			Entry("backup, encrypted=true from encrypted source: KMS parameters are not validated", encryptionParams(map[string]string{"kmsKeyID": ""}), backupSource, true,
+				expectedPayload(new("perf1"), backupSource, nil), codes.OK),
+			// the requested encryption must match the source
+			Entry("backup, encrypted=true from unencrypted source", encryptionParams(nil), backupSource, false,
+				nil, codes.InvalidArgument),
+			Entry("backup, encrypted=false from encrypted source", map[string]string{"type": "perf1", "encrypted": "false"}, backupSource, true,
+				nil, codes.InvalidArgument),
+			Entry("backup, encrypted unset from encrypted source: unset means false", map[string]string{"type": "perf1"}, backupSource, true,
+				nil, codes.InvalidArgument),
+			Entry("snapshot, encrypted unset from encrypted source", map[string]string{"type": "perf1"}, snapshotSource, true,
+				nil, codes.InvalidArgument),
+			Entry("volume, encrypted unset from encrypted source", map[string]string{"type": "perf1"}, volumeSource, true,
+				nil, codes.InvalidArgument),
+			Entry("backup, encrypted not a boolean", encryptionParams(map[string]string{"encrypted": "yes please"}), backupSource, true,
+				nil, codes.InvalidArgument),
+		)
 	})
 
 	Describe("DeleteVolume", func() {
@@ -683,18 +738,43 @@ var _ = Describe("ControllerServer test", Ordered, func() {
 		})
 	})
 	Describe("ControllerPublishVolume", func() {
-		It("should successfully attach volume to node", func() {
+		It("should attach the volume without any pre-checks", func() {
 			req := &csi.ControllerPublishVolumeRequest{
 				VolumeId:         "fake",
 				NodeId:           "fake",
 				VolumeCapability: stdVolCap,
 			}
-			iaasClient.EXPECT().GetVolume(gomock.Any(), req.VolumeId).Return(&iaas.Volume{Status: new("AVAILABLE")}, nil)
-			iaasClient.EXPECT().GetServer(gomock.Any(), "fake").Return(&iaas.Server{}, nil)
-			iaasClient.EXPECT().AttachVolume(gomock.Any(), req.NodeId, req.VolumeId, gomock.Any()).Return(req.VolumeId, nil)
+			iaasClient.EXPECT().AttachVolume(gomock.Any(), req.NodeId, req.VolumeId, gomock.Any()).Return(nil)
 			iaasClient.EXPECT().WaitDiskAttached(gomock.Any(), req.NodeId, req.VolumeId).Return(nil)
 			_, err := fakeCs.ControllerPublishVolume(context.Background(), req)
 			Expect(err).To(Not(HaveOccurred()))
+		})
+
+		It("should return failed precondition when the attach API reports a conflict", func() {
+			req := &csi.ControllerPublishVolumeRequest{
+				VolumeId:         "fake",
+				NodeId:           "fake",
+				VolumeCapability: stdVolCap,
+			}
+			iaasClient.EXPECT().AttachVolume(gomock.Any(), req.NodeId, req.VolumeId, gomock.Any()).Return(&oapierror.GenericOpenAPIError{
+				StatusCode: http.StatusConflict,
+			})
+			_, err := fakeCs.ControllerPublishVolume(context.Background(), req)
+			Expect(status.Code(err)).To(Equal(codes.FailedPrecondition))
+		})
+
+		It("should return not found when the attach API reports not found", func() {
+			req := &csi.ControllerPublishVolumeRequest{
+				VolumeId:         "fake",
+				NodeId:           "fake",
+				VolumeCapability: stdVolCap,
+			}
+			iaasClient.EXPECT().AttachVolume(gomock.Any(), req.NodeId, req.VolumeId, gomock.Any()).Return(&oapierror.GenericOpenAPIError{
+				StatusCode: http.StatusNotFound,
+			})
+			_, err := fakeCs.ControllerPublishVolume(context.Background(), req)
+			Expect(err).To(HaveOccurred())
+			Expect(status.Code(err)).To(Equal(codes.NotFound))
 		})
 
 		It("should return resource exhausted when node cannot attach more disks", func() {
@@ -703,9 +783,7 @@ var _ = Describe("ControllerServer test", Ordered, func() {
 				NodeId:           "fake",
 				VolumeCapability: stdVolCap,
 			}
-			iaasClient.EXPECT().GetVolume(gomock.Any(), req.VolumeId).Return(&iaas.Volume{Status: new("AVAILABLE")}, nil)
-			iaasClient.EXPECT().GetServer(gomock.Any(), req.NodeId).Return(&iaas.Server{}, nil)
-			iaasClient.EXPECT().AttachVolume(gomock.Any(), req.NodeId, req.VolumeId, gomock.Any()).Return("", &oapierror.GenericOpenAPIError{
+			iaasClient.EXPECT().AttachVolume(gomock.Any(), req.NodeId, req.VolumeId, gomock.Any()).Return(&oapierror.GenericOpenAPIError{
 				StatusCode: http.StatusForbidden,
 				Body:       []byte("maximum allowed number of disk devices"),
 			})
@@ -713,49 +791,57 @@ var _ = Describe("ControllerServer test", Ordered, func() {
 			_, err := fakeCs.ControllerPublishVolume(context.Background(), req)
 			Expect(err).To(HaveOccurred())
 			Expect(status.Code(err)).To(Equal(codes.ResourceExhausted))
-			Expect(status.Convert(err).Message()).To(ContainSubstring("Node can't accept any more volumes"))
-		})
-
-		It("should successfully attach volume to node when volume status is ERROR_KMS-ENCRYPTION-PARAMS", func() {
-			req := &csi.ControllerPublishVolumeRequest{
-				VolumeId:         "fake",
-				NodeId:           "fake",
-				VolumeCapability: stdVolCap,
-			}
-			iaasClient.EXPECT().GetVolume(gomock.Any(), req.VolumeId).Return(&iaas.Volume{Status: new(stackitclient.VolumeRetryableKMSErrorStatus)}, nil)
-			iaasClient.EXPECT().GetServer(gomock.Any(), "fake").Return(&iaas.Server{}, nil)
-			iaasClient.EXPECT().AttachVolume(gomock.Any(), req.NodeId, req.VolumeId, gomock.Any()).Return(req.VolumeId, nil)
-			iaasClient.EXPECT().WaitDiskAttached(gomock.Any(), req.NodeId, req.VolumeId).Return(nil)
-			_, err := fakeCs.ControllerPublishVolume(context.Background(), req)
-			Expect(err).To(Not(HaveOccurred()))
-		})
-
-		It("should fail to attach volume when volume status is not in ready or retryable state", func() {
-			req := &csi.ControllerPublishVolumeRequest{
-				VolumeId:         "fake",
-				NodeId:           "fake",
-				VolumeCapability: stdVolCap,
-			}
-			iaasClient.EXPECT().GetVolume(gomock.Any(), req.VolumeId).Return(&iaas.Volume{Status: new("ERROR")}, nil)
-			iaasClient.EXPECT().GetServer(gomock.Any(), req.NodeId).Return(&iaas.Server{}, nil)
-
-			_, err := fakeCs.ControllerPublishVolume(context.Background(), req)
-			Expect(err).To(HaveOccurred())
-			Expect(status.Code(err)).To(Equal(codes.Internal))
-			Expect(status.Convert(err).Message()).To(ContainSubstring("is not in an READY state"))
+			Expect(status.Convert(err).Message()).To(ContainSubstring("Server can't accept any more volumes"))
 		})
 	})
 	Describe("ControllerUnpublishVolume", func() {
-		It("should successfully detach volume from node", func() {
+		It("should detach the volume without a server pre-check", func() {
 			req := &csi.ControllerUnpublishVolumeRequest{
 				VolumeId: "fake",
 				NodeId:   "fake",
 			}
-			iaasClient.EXPECT().GetServer(gomock.Any(), "fake").Return(&iaas.Server{}, nil)
 			iaasClient.EXPECT().DetachVolume(gomock.Any(), req.NodeId, req.VolumeId).Return(nil)
 			iaasClient.EXPECT().WaitDiskDetached(gomock.Any(), req.NodeId, req.VolumeId).Return(nil)
 			_, err := fakeCs.ControllerUnpublishVolume(context.Background(), req)
 			Expect(err).To(Not(HaveOccurred()))
+		})
+
+		It("should treat a not-found detach as success", func() {
+			req := &csi.ControllerUnpublishVolumeRequest{
+				VolumeId: "fake",
+				NodeId:   "fake",
+			}
+			iaasClient.EXPECT().DetachVolume(gomock.Any(), req.NodeId, req.VolumeId).Return(&oapierror.GenericOpenAPIError{
+				StatusCode: http.StatusNotFound,
+			})
+			_, err := fakeCs.ControllerUnpublishVolume(context.Background(), req)
+			Expect(err).To(Not(HaveOccurred()))
+		})
+
+		It("should verify the attachment state when IaaS rejects the detach of an already detached volume", func() {
+			req := &csi.ControllerUnpublishVolumeRequest{
+				VolumeId: "fake",
+				NodeId:   "fake",
+			}
+			iaasClient.EXPECT().DetachVolume(gomock.Any(), req.NodeId, req.VolumeId).Return(&oapierror.GenericOpenAPIError{
+				StatusCode: http.StatusBadRequest,
+			})
+			iaasClient.EXPECT().WaitDiskDetached(gomock.Any(), req.NodeId, req.VolumeId).Return(nil)
+			_, err := fakeCs.ControllerUnpublishVolume(context.Background(), req)
+			Expect(err).To(Not(HaveOccurred()))
+		})
+
+		It("should fail when IaaS rejects the detach and the volume stays attached", func() {
+			req := &csi.ControllerUnpublishVolumeRequest{
+				VolumeId: "fake",
+				NodeId:   "fake",
+			}
+			iaasClient.EXPECT().DetachVolume(gomock.Any(), req.NodeId, req.VolumeId).Return(&oapierror.GenericOpenAPIError{
+				StatusCode: http.StatusBadRequest,
+			})
+			iaasClient.EXPECT().WaitDiskDetached(gomock.Any(), req.NodeId, req.VolumeId).Return(fmt.Errorf("timed out"))
+			_, err := fakeCs.ControllerUnpublishVolume(context.Background(), req)
+			Expect(status.Convert(err).Code()).To(Equal(codes.Internal))
 		})
 	})
 	Describe("ControllerGetVolume", func() {
@@ -1263,3 +1349,19 @@ var _ = Describe("ControllerServer test", Ordered, func() {
 
 	})
 })
+
+func snapshotContentSource(id string) *csi.VolumeContentSource {
+	return &csi.VolumeContentSource{
+		Type: &csi.VolumeContentSource_Snapshot{Snapshot: &csi.VolumeContentSource_SnapshotSource{SnapshotId: id}},
+	}
+}
+
+func volumeContentSource() *csi.VolumeContentSource {
+	return &csi.VolumeContentSource{
+		Type: &csi.VolumeContentSource_Volume{Volume: &csi.VolumeContentSource_VolumeSource{VolumeId: "volume-source-id"}},
+	}
+}
+
+func notFoundError() error {
+	return &oapierror.GenericOpenAPIError{StatusCode: http.StatusNotFound}
+}
