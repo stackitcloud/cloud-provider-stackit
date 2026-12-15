@@ -228,9 +228,6 @@ func (cs *controllerServer) waitForVolumeAvailable(ctx context.Context, volumeID
 		if ctx.Err() != nil {
 			return nil, status.FromContextError(ctx.Err()).Err()
 		}
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			return nil, status.FromContextError(err).Err()
-		}
 		return nil, status.Errorf(codes.Internal, "CreateVolume Volume %s failed getting available in time: %v", volumeID, err)
 	}
 	return updatedVol, nil
