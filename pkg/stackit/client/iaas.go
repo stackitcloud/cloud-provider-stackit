@@ -261,7 +261,7 @@ func (i *iaasClient) WaitSnapshotReady(ctx context.Context, snapshotID string) (
 	})
 
 	if wait.Interrupted(err) {
-		err = fmt.Errorf("timeout, Snapshot %s is still not Ready %v", snapshotID, err)
+		err = fmt.Errorf("timeout, Snapshot %s is still not Ready: %w", snapshotID, err)
 	}
 
 	snap, _ := i.GetSnapshot(ctx, snapshotID)
@@ -568,7 +568,7 @@ func (i *iaasClient) WaitDiskAttached(ctx context.Context, instanceID, volumeID 
 	})
 
 	if wait.Interrupted(err) {
-		err = fmt.Errorf("volume %q failed to be attached within the allowed time", volumeID)
+		err = fmt.Errorf("volume %q failed to be attached within the allowed time: %w", volumeID, err)
 	}
 
 	return err
@@ -590,7 +590,7 @@ func (i *iaasClient) WaitDiskDetached(ctx context.Context, instanceID, volumeID 
 	})
 
 	if wait.Interrupted(err) {
-		err = fmt.Errorf("volume %q failed to detach within the allowed time", volumeID)
+		err = fmt.Errorf("volume %q failed to detach within the allowed time: %w", volumeID, err)
 	}
 
 	return err
