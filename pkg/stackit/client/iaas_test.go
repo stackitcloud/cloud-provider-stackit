@@ -269,6 +269,19 @@ var _ = Describe("Snapshot", func() {
 			Expect(status).ToNot(BeNil())
 			Expect(*status).To(Equal("Failed to get Snapshot status"))
 		})
+
+		It("wraps the underlying context error on interruption", func() {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			mockIaaSClient.EXPECT().
+				GetSnapshot(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return(iaas.ApiGetSnapshotRequest{ApiService: mockIaaSClient}).AnyTimes()
+			mockIaaSClient.EXPECT().GetSnapshotExecute(gomock.Any()).Return(nil, fmt.Errorf("not called")).AnyTimes()
+
+			_, err := client.WaitSnapshotReady(ctx, snapshotID)
+			Expect(err).To(MatchError(context.Canceled))
+		})
 	})
 })
 
@@ -798,6 +811,14 @@ var _ = Describe("Volume", func() {
 			Expect(err.Error()).To(ContainSubstring("error state ERROR"))
 		})
 
+		It("WaitDiskAttached wraps the underlying context error on interruption", func() {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			err := client.WaitDiskAttached(ctx, serverID, volumeID)
+			Expect(err).To(MatchError(context.Canceled))
+		})
+
 		It("WaitDiskDetached succeeds once the server association is cleared", func() {
 			mockIaaSClient.EXPECT().GetVolume(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(iaas.ApiGetVolumeRequest{ApiService: mockIaaSClient})
@@ -814,6 +835,14 @@ var _ = Describe("Volume", func() {
 
 			err := client.WaitDiskDetached(context.Background(), serverID, volumeID)
 			Expect(err).To(HaveOccurred())
+		})
+
+		It("WaitDiskDetached wraps the underlying context error on interruption", func() {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			err := client.WaitDiskDetached(ctx, serverID, volumeID)
+			Expect(err).To(MatchError(context.Canceled))
 		})
 	})
 })
