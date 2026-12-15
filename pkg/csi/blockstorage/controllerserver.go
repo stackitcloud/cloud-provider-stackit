@@ -69,6 +69,15 @@ const (
 	snapshotTypeBackup   = "backup"
 )
 
+// createVolumeWaitBackoff spans ~20m (10s initial, up to ~3m at step 22) without Cap so
+// ExponentialBackoffWithContext is bounded by the csi-provisioner ctx deadline rather than
+// cutting off early while still polling fast volumes quickly.
+var createVolumeWaitBackoff = wait.Backoff{
+	Duration: 10 * time.Second,
+	Factor:   1.15,
+	Steps:    22,
+}
+
 func (cs *controllerServer) validateVolumeCapabilities(req []*csi.VolumeCapability) error {
 	for _, volCap := range req {
 		if volCap.GetAccessMode().GetMode() != cs.Driver.vcap[0].GetMode() {
@@ -140,18 +149,7 @@ func (cs *controllerServer) CreateVolume(ctx context.Context, req *csi.CreateVol
 	}
 
 	if len(vols) == 1 {
-		volume := vols[0]
-		if volSizeGB != volume.GetSize() {
-			return nil, status.Error(codes.AlreadyExists, "Volume Already exists with same name and different capacity")
-		}
-		if volume.GetStatus() != stackitclient.VolumeAvailableStatus {
-			if cs.Driver.deleteVolumesInErrorState {
-				cs.deleteVolumeInError(ctx, &volume)
-			}
-			return nil, status.Errorf(codes.Internal, "Volume %s is not in available state", volume.GetId())
-		}
-		klog.V(4).Infof("Volume %s already exists in Availability Zone: %s of size %d GiB", volume.GetId(), volume.GetAvailabilityZone(), volume.GetSize())
-		return cs.getCreateVolumeResponse(&volume), nil
+		return cs.handleExistingVolume(ctx, &vols[0], volSizeGB)
 	}
 
 	// Volume Create
@@ -181,25 +179,58 @@ func (cs *controllerServer) CreateVolume(ctx context.Context, req *csi.CreateVol
 		return nil, status.Errorf(codes.Internal, "CreateVolume failed with error %v", err)
 	}
 
-	targetStatus := []string{stackitclient.VolumeAvailableStatus}
-	// Recheck after: 0s (immediate), 20s, 45.6s, 78.36s, 120.31s
-	updatedVol, err := cloud.WaitVolumeTargetStatusWithCustomBackoff(ctx, vol.GetId(), targetStatus,
-		wait.Backoff{
-			Duration: 20 * time.Second,
-			Steps:    5,
-			Factor:   1.28,
-		})
+	updatedVol, err := cs.waitForVolumeAvailable(ctx, vol.GetId())
+	if err != nil {
+		return nil, err
+	}
 	if updatedVol != nil {
 		vol = updatedVol
 	}
-	if err != nil {
-		klog.Errorf("Failed to WaitVolumeTargetStatus of volume %s: %v", vol.GetId(), err)
-		return nil, status.Error(codes.Internal, fmt.Sprintf("CreateVolume Volume %s failed getting available in time: %v", *vol.Id, err))
-	}
 
-	klog.V(4).Infof("CreateVolume: Successfully created volume %s in Availability Zone: %s of size %d GiB", *vol.Id, vol.AvailabilityZone, *vol.Size)
+	klog.V(4).Infof("CreateVolume: Successfully created volume %s in Availability Zone: %s of size %d GiB", vol.GetId(), vol.AvailabilityZone, vol.GetSize())
 
 	return cs.getCreateVolumeResponse(vol), nil
+}
+
+func (cs *controllerServer) handleExistingVolume(ctx context.Context, volume *iaas.Volume, volSizeGB int64) (*csi.CreateVolumeResponse, error) {
+	if volSizeGB != volume.GetSize() {
+		return nil, status.Error(codes.AlreadyExists, "Volume Already exists with same name and different capacity")
+	}
+
+	switch {
+	case volume.GetStatus() == stackitclient.VolumeAvailableStatus:
+		klog.V(4).Infof("Volume %s already exists in Availability Zone: %s of size %d GiB", volume.GetId(), volume.GetAvailabilityZone(), volume.GetSize())
+		return cs.getCreateVolumeResponse(volume), nil
+	case stackitclient.IsVolumeProvisioning(volume.GetStatus()):
+		klog.V(4).Infof("Volume %s already exists in provisioning state (%s), waiting for it to become available", volume.GetId(), volume.GetStatus())
+		updatedVol, err := cs.waitForVolumeAvailable(ctx, volume.GetId())
+		if err != nil {
+			return nil, err
+		}
+		if updatedVol != nil {
+			volume = updatedVol
+		}
+		klog.V(4).Infof("Volume %s became available in Availability Zone: %s of size %d GiB", volume.GetId(), volume.GetAvailabilityZone(), volume.GetSize())
+		return cs.getCreateVolumeResponse(volume), nil
+	default:
+		if cs.Driver.deleteVolumesInErrorState {
+			cs.deleteVolumeInError(ctx, volume)
+		}
+		return nil, status.Errorf(codes.Internal, "Volume %s is not in available state (status: %s)", volume.GetId(), volume.GetStatus())
+	}
+}
+
+func (cs *controllerServer) waitForVolumeAvailable(ctx context.Context, volumeID string) (*iaas.Volume, error) {
+	targetStatus := []string{stackitclient.VolumeAvailableStatus}
+	updatedVol, err := cs.Instance.WaitVolumeTargetStatusWithCustomBackoff(ctx, volumeID, targetStatus, createVolumeWaitBackoff)
+	if err != nil {
+		klog.Errorf("Failed to WaitVolumeTargetStatus of volume %s: %v", volumeID, err)
+		if ctx.Err() != nil {
+			return nil, status.FromContextError(ctx.Err()).Err()
+		}
+		return nil, status.Errorf(codes.Internal, "CreateVolume Volume %s failed getting available in time: %v", volumeID, err)
+	}
+	return updatedVol, nil
 }
 
 // resolveVolumeSource checks all possible content sources for a new volume (snapshot/backup/other volume)
