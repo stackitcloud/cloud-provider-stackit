@@ -13,7 +13,7 @@ MOCKGEN_VERSION ?= v0.6.0
 # renovate: datasource=github-releases depName=chainguard-dev/apko
 APKO_VERSION ?= v1.5.17
 # renovate: datasource=github-releases depName=ko-build/ko
-KO_VERSION ?= v0.19.1
+KO_VERSION ?= v0.19.2
 KUBETEST2_VERSION ?= $(shell go list -m -f '{{.Version}}' sigs.k8s.io/kubetest2)
 
 KUBERNETES_TEST_VERSION ?= $(shell go list -m -f '{{.Version}}' k8s.io/api | sed 's/^v0\./v1./')
