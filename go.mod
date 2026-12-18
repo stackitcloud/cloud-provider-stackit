@@ -15,11 +15,11 @@ require (
 	github.com/prometheus/client_model v0.6.3
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
-	github.com/stackitcloud/stackit-sdk-go/core v0.27.2
+	github.com/stackitcloud/stackit-sdk-go/core v0.27.3
 	github.com/stackitcloud/stackit-sdk-go/services/authorization v0.17.0
 	github.com/stackitcloud/stackit-sdk-go/services/iaas v1.17.0
 	github.com/stackitcloud/stackit-sdk-go/services/loadbalancer v1.18.0
-	github.com/stackitcloud/stackit-sdk-go/services/resourcemanager v0.28.3
+	github.com/stackitcloud/stackit-sdk-go/services/resourcemanager v0.28.4
 	github.com/stackitcloud/stackit-sdk-go/services/serviceaccount v0.22.3
 	github.com/stackitcloud/stackit-sdk-go/services/serviceenablement v1.8.3
 	github.com/stackitcloud/stackit-sdk-go/services/ske v1.23.3
